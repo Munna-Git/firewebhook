@@ -1,0 +1,1598 @@
+openapi: 3.1.0
+
+info:
+  title: FireWebhook API
+  version: 1.0.0
+  summary: Reliable, signed, at-least-once webhook delivery.
+  description: |
+    FireWebhook accepts events from your application and delivers them to the
+    HTTPS endpoints you register. Every delivery is signed, retried with
+    exponential backoff and jitter, and recorded attempt by attempt.
+
+    ## Guarantees
+
+    - **At-least-once delivery.** An event can occasionally be delivered more
+      than once (for example, a worker crashes after your server responded but
+      before the result was saved). Deduplicate on the `webhook-id` header.
+    - **No ordering guarantee** between events, even for the same endpoint.
+    - **Idempotent ingestion.** Sending the same `Idempotency-Key` twice never
+      creates a second event.
+
+    ## Authentication
+
+    | Caller | Credential | Used for |
+    |---|---|---|
+    | Your backend | API key, `Authorization: Bearer fwk_...` | Sending events and (optionally) managing endpoints and reading deliveries |
+    | Dashboard user | Session token, `Authorization: Bearer <jwt>` | Account, projects, API keys, and everything the dashboard shows |
+
+    An API key is bound to exactly one project, so the project is implicit.
+    A session token can reach several projects, so project-scoped requests made
+    with a session token must also send the `X-Project-ID` header.
+
+    ## Conventions
+
+    - IDs are opaque strings with a type prefix (`prj_`, `key_`, `ep_`, `evt_`,
+      `dlv_`, `att_`, `usr_`). Never parse them.
+    - Timestamps are RFC 3339 in UTC.
+    - List endpoints use cursor pagination: pass `next_cursor` back as `cursor`.
+    - A resource that belongs to another project is reported as `404`, never
+      `403`, so IDs cannot be probed across tenants.
+    - Errors always use the `Error` schema.
+
+    ## Verifying signatures
+
+    See the `eventDelivery` webhook at the bottom of this document for the
+    exact headers and signing scheme.
+  license:
+    name: MIT
+    identifier: MIT
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: Operations
+    description: Health, readiness and metrics. Not authenticated; do not expose `/metrics` publicly.
+  - name: Auth
+    description: Dashboard accounts and sessions.
+  - name: Projects
+    description: A project is the tenant boundary. Every other resource belongs to exactly one project.
+  - name: API Keys
+    description: Credentials that let a backend call the API on behalf of one project.
+  - name: Endpoints
+    description: Destination URLs, their event-type filters and signing secrets.
+  - name: Events
+    description: Events submitted by your application.
+  - name: Deliveries
+    description: One delivery is one event going to one endpoint. Includes the attempt history and replay.
+
+paths:
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: getHealth
+      summary: Liveness probe
+      description: Returns 200 as long as the process is running. Does not touch the database.
+      security: []
+      responses:
+        '200':
+          description: Process is alive.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: getReadiness
+      summary: Readiness probe
+      description: Returns 200 only if the database is reachable.
+      security: []
+      responses:
+        '200':
+          description: Ready to serve traffic.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ready
+        '503':
+          description: A dependency (the database) is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /metrics:
+    get:
+      tags: [Operations]
+      operationId: getMetrics
+      summary: Prometheus metrics
+      security: []
+      responses:
+        '200':
+          description: Metrics in the Prometheus text exposition format.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /v1/auth/signup:
+    post:
+      tags: [Auth]
+      operationId: signup
+      summary: Create an account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '201':
+          description: Account created and signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '200':
+          description: Signed in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/auth/me:
+    get:
+      tags: [Auth]
+      operationId: getCurrentUser
+      summary: Get the signed-in user
+      security:
+        - SessionAuth: []
+      responses:
+        '200':
+          description: The current user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/projects:
+    get:
+      tags: [Projects]
+      operationId: listProjects
+      summary: List your projects
+      security:
+        - SessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of projects.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Project'
+                  next_cursor:
+                    $ref: '#/components/schemas/NextCursor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Projects]
+      operationId: createProject
+      summary: Create a project
+      security:
+        - SessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectCreate'
+      responses:
+        '201':
+          description: Project created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /v1/projects/{project_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectIdPath'
+    get:
+      tags: [Projects]
+      operationId: getProject
+      summary: Get a project
+      security:
+        - SessionAuth: []
+      responses:
+        '200':
+          description: The project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Projects]
+      operationId: updateProject
+      summary: Update a project's name or delivery settings
+      description: Only the fields you send are changed. Setting changes apply to deliveries attempted after the change.
+      security:
+        - SessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectUpdate'
+      responses:
+        '200':
+          description: The updated project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /v1/projects/{project_id}/api-keys:
+    parameters:
+      - $ref: '#/components/parameters/ProjectIdPath'
+    get:
+      tags: [API Keys]
+      operationId: listApiKeys
+      summary: List API keys
+      description: Returns key metadata only. The full key is never shown again after creation.
+      security:
+        - SessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of API keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApiKey'
+                  next_cursor:
+                    $ref: '#/components/schemas/NextCursor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [API Keys]
+      operationId: createApiKey
+      summary: Create an API key
+      description: |
+        The response contains the full key **once**. Only a SHA-256 hash is
+        stored, so a lost key cannot be recovered, only revoked and replaced.
+      security:
+        - SessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  examples: [production-backend]
+      responses:
+        '201':
+          description: Key created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /v1/projects/{project_id}/api-keys/{api_key_id}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectIdPath'
+      - name: api_key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          examples: [key_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+    delete:
+      tags: [API Keys]
+      operationId: revokeApiKey
+      summary: Revoke an API key
+      description: Revocation is immediate and permanent. Revoking an already revoked key is a no-op.
+      security:
+        - SessionAuth: []
+      responses:
+        '204':
+          description: Key revoked.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/endpoints:
+    get:
+      tags: [Endpoints]
+      operationId: listEndpoints
+      summary: List endpoints
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectHeader'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/EndpointStatus'
+      responses:
+        '200':
+          description: A page of endpoints.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Endpoint'
+                  next_cursor:
+                    $ref: '#/components/schemas/NextCursor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      tags: [Endpoints]
+      operationId: createEndpoint
+      summary: Register an endpoint
+      description: |
+        The URL is checked against the SSRF policy at registration (https only
+        in production; loopback, private, link-local and metadata addresses are
+        rejected). The same policy is enforced again at connect time on every
+        delivery, so a URL that later resolves to a private address is still
+        blocked.
+
+        The response includes the signing secret. It can be fetched again with
+        `GET /v1/endpoints/{endpoint_id}/secret`.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EndpointCreate'
+            example:
+              url: https://example.com/webhooks/firewebhook
+              description: Order service
+              event_types: [order.completed, order.refunded]
+      responses:
+        '201':
+          description: Endpoint created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EndpointWithSecret'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/endpoints/{endpoint_id}:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+      - $ref: '#/components/parameters/ProjectHeader'
+    get:
+      tags: [Endpoints]
+      operationId: getEndpoint
+      summary: Get an endpoint
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      responses:
+        '200':
+          description: The endpoint.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Endpoint'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Endpoints]
+      operationId: updateEndpoint
+      summary: Update an endpoint
+      description: |
+        Only the fields you send are changed. Setting `status` back to `active`
+        re-enables a disabled endpoint and resets `consecutive_failures`.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EndpointUpdate'
+      responses:
+        '200':
+          description: The updated endpoint.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Endpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Endpoints]
+      operationId: deleteEndpoint
+      summary: Delete an endpoint
+      description: Pending deliveries to this endpoint are cancelled. Historical attempts are kept until retention cleanup.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      responses:
+        '204':
+          description: Endpoint deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/endpoints/{endpoint_id}/secret:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+      - $ref: '#/components/parameters/ProjectHeader'
+    get:
+      tags: [Endpoints]
+      operationId: getEndpointSecrets
+      summary: Get the active signing secrets
+      description: |
+        Returns every currently valid secret (two during a rotation window).
+        Reading secrets is written to the audit log.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      responses:
+        '200':
+          description: Active secrets, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secrets]
+                properties:
+                  secrets:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SigningSecret'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/endpoints/{endpoint_id}/rotate-secret:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+      - $ref: '#/components/parameters/ProjectHeader'
+    post:
+      tags: [Endpoints]
+      operationId: rotateEndpointSecret
+      summary: Rotate the signing secret
+      description: |
+        Creates a new secret. The previous secret stays valid for
+        `grace_period_seconds`, and during that window each delivery carries a
+        signature for both secrets so receivers can switch without downtime.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                grace_period_seconds:
+                  type: integer
+                  minimum: 0
+                  maximum: 604800
+                  default: 86400
+      responses:
+        '200':
+          description: The new secret and when the previous one stops being valid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, previous_secret_expires_at]
+                properties:
+                  secret:
+                    $ref: '#/components/schemas/SigningSecret'
+                  previous_secret_expires_at:
+                    type: [string, 'null']
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /v1/endpoints/{endpoint_id}/test:
+    parameters:
+      - $ref: '#/components/parameters/EndpointId'
+      - $ref: '#/components/parameters/ProjectHeader'
+    post:
+      tags: [Endpoints]
+      operationId: sendTestEvent
+      summary: Send a test event to one endpoint
+      description: |
+        Creates an `endpoint.test` event delivered only to this endpoint,
+        regardless of its event-type filter. Useful to verify signatures
+        and connectivity.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      responses:
+        '202':
+          description: The test delivery was queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The endpoint is disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /v1/events:
+    post:
+      tags: [Events]
+      operationId: createEvent
+      summary: Submit an event
+      description: |
+        Stores the event and creates one delivery for every **active** endpoint
+        whose `event_types` filter matches, all in one database transaction. A
+        `202` means the event is durably stored and delivery is scheduled, not
+        that any endpoint has received it yet.
+
+        **Idempotency.** `Idempotency-Key` is required. Retrying a request with
+        the same key and the same body returns the original event with `200`
+        and creates nothing new. Reusing a key with a different body returns
+        `409`.
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventCreate'
+            example:
+              event_type: order.completed
+              payload:
+                order_id: ord_1042
+                total_cents: 4999
+                currency: USD
+      responses:
+        '202':
+          description: Event accepted and deliveries scheduled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventAccepted'
+        '200':
+          description: Duplicate request. The original event is returned and nothing was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventAccepted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: The idempotency key was already used with a different request body.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: idempotency_key_conflict
+                  message: This Idempotency-Key was already used with a different request body.
+                  request_id: req_7f3a91c2d4e5b608
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    get:
+      tags: [Events]
+      operationId: listEvents
+      summary: List events
+      description: Newest first.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectHeader'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: event_type
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/CreatedAfter'
+        - $ref: '#/components/parameters/CreatedBefore'
+      responses:
+        '200':
+          description: A page of events.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Event'
+                  next_cursor:
+                    $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/events/{event_id}:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/ProjectHeader'
+    get:
+      tags: [Events]
+      operationId: getEvent
+      summary: Get an event
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/events/{event_id}/replay:
+    parameters:
+      - $ref: '#/components/parameters/EventId'
+      - $ref: '#/components/parameters/ProjectHeader'
+    post:
+      tags: [Events]
+      operationId: replayEvent
+      summary: Replay an event to all matching endpoints
+      description: |
+        Creates a **new** delivery for every active endpoint that currently
+        matches the event's type, whatever happened to earlier deliveries. The
+        receiver sees the same `webhook-id` as the original delivery, so
+        receivers that deduplicate on it may ignore a replay by design.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      responses:
+        '202':
+          description: New deliveries were queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [event_id, deliveries_created]
+                properties:
+                  event_id:
+                    type: string
+                  deliveries_created:
+                    type: integer
+                    minimum: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/deliveries:
+    get:
+      tags: [Deliveries]
+      operationId: listDeliveries
+      summary: List deliveries
+      description: Newest first. This is the data behind the dashboard's delivery log.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ProjectHeader'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/DeliveryStatus'
+        - name: endpoint_id
+          in: query
+          schema:
+            type: string
+        - name: event_id
+          in: query
+          schema:
+            type: string
+        - $ref: '#/components/parameters/CreatedAfter'
+        - $ref: '#/components/parameters/CreatedBefore'
+      responses:
+        '200':
+          description: A page of deliveries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Delivery'
+                  next_cursor:
+                    $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/deliveries/{delivery_id}:
+    parameters:
+      - $ref: '#/components/parameters/DeliveryId'
+      - $ref: '#/components/parameters/ProjectHeader'
+    get:
+      tags: [Deliveries]
+      operationId: getDelivery
+      summary: Get a delivery with its attempt history
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      responses:
+        '200':
+          description: The delivery and every attempt, oldest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeliveryDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/deliveries/{delivery_id}/replay:
+    parameters:
+      - $ref: '#/components/parameters/DeliveryId'
+      - $ref: '#/components/parameters/ProjectHeader'
+    post:
+      tags: [Deliveries]
+      operationId: replayDelivery
+      summary: Replay one delivery
+      description: |
+        Only deliveries in `dead` or `succeeded` status can be replayed. The
+        delivery goes back to `pending` for an immediate attempt, its backoff
+        schedule restarts, and existing attempts are kept in the history.
+      security:
+        - ApiKeyAuth: []
+        - SessionAuth: []
+      responses:
+        '202':
+          description: The delivery was re-queued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The delivery is `pending` or `in_flight` and cannot be replayed yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+webhooks:
+  eventDelivery:
+    post:
+      tags: [Deliveries]
+      operationId: receiveEventDelivery
+      summary: What your endpoint receives
+      description: |
+        FireWebhook sends this request to your endpoint for every delivery,
+        following the Standard Webhooks signing scheme.
+
+        **Respond with any `2xx` within the timeout (10 seconds by default).**
+        Any other outcome is retried. Redirects are **not** followed and count
+        as failures. `429` and `503` responses with a `Retry-After` header are
+        honoured.
+
+        **Verify the signature:**
+
+        1. Take `webhook-id`, `webhook-timestamp` and the **raw** request body
+           (not re-serialised JSON).
+        2. Compute `HMAC-SHA256(secret, id + "." + timestamp + "." + body)` and
+           base64-encode it.
+        3. Compare it, in constant time, with each `v1,<signature>` entry in
+           `webhook-signature`. Any match is valid. There are several entries
+           while a secret rotation is in progress.
+        4. Reject the request if `webhook-timestamp` is more than 5 minutes
+           from your clock, to stop replayed requests.
+
+        **Deduplicate** on `webhook-id`. Delivery is at-least-once.
+      security: []
+      parameters:
+        - name: webhook-id
+          in: header
+          required: true
+          description: Stable for a given event and endpoint across all retries.
+          schema:
+            type: string
+            examples: [evt_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        - name: webhook-timestamp
+          in: header
+          required: true
+          description: Unix time in seconds when this attempt was signed.
+          schema:
+            type: string
+            examples: ['1767225600']
+        - name: webhook-signature
+          in: header
+          required: true
+          description: Space-separated list of `v1,<base64 HMAC-SHA256>` entries.
+          schema:
+            type: string
+            examples: ['v1,K5oZfzN95Z9UVu1EsfQmfVNQhnkZ2/d+B8cAaRykwpw=']
+        - name: User-Agent
+          in: header
+          schema:
+            type: string
+            examples: [FireWebhook/1.0]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookEnvelope'
+      responses:
+        '2XX':
+          description: Delivered. Any 2xx marks the delivery as succeeded.
+        default:
+          description: Failure. The delivery is retried, or moves to `dead` once retries are exhausted.
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: fwk_<random>
+      description: Project API key. Starts with `fwk_`. Create one with `POST /v1/projects/{project_id}/api-keys`.
+    SessionAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Session token returned by `/v1/auth/signup` and `/v1/auth/login`.
+
+  parameters:
+    ProjectHeader:
+      name: X-Project-ID
+      in: header
+      required: false
+      description: |
+        Required when authenticating with a session token, ignored with an API
+        key (the key already identifies the project). A project the caller
+        does not own returns `404`.
+      schema:
+        type: string
+        examples: [prj_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+    ProjectIdPath:
+      name: project_id
+      in: path
+      required: true
+      schema:
+        type: string
+        examples: [prj_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+    EndpointId:
+      name: endpoint_id
+      in: path
+      required: true
+      schema:
+        type: string
+        examples: [ep_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+    EventId:
+      name: event_id
+      in: path
+      required: true
+      schema:
+        type: string
+        examples: [evt_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+    DeliveryId:
+      name: delivery_id
+      in: path
+      required: true
+      schema:
+        type: string
+        examples: [dlv_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A unique value per logical event, for example your own order or message ID. Keys are scoped to the project.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        examples: [order-1042-completed]
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque value from the previous page's `next_cursor`.
+      schema:
+        type: string
+    CreatedAfter:
+      name: created_after
+      in: query
+      schema:
+        type: string
+        format: date-time
+    CreatedBefore:
+      name: created_before
+      in: query
+      schema:
+        type: string
+        format: date-time
+
+  responses:
+    BadRequest:
+      description: The request could not be parsed (malformed JSON, bad query parameter, bad cursor).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Missing, invalid, expired or revoked credentials.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: The resource does not exist, or belongs to another project.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: The request conflicts with existing state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: The request body exceeds the 256 KB limit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ValidationError:
+      description: The request was well-formed but a field is invalid. `details` lists each problem.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: validation_failed
+              message: One or more fields are invalid.
+              request_id: req_7f3a91c2d4e5b608
+              details:
+                - field: url
+                  message: Host resolves to a private address.
+    RateLimited:
+      description: Too many requests. Wait for the number of seconds in `Retry-After`.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable code. Branch on this, not on `message`.
+              examples: [validation_failed]
+            message:
+              type: string
+            request_id:
+              type: string
+              description: Quote this when reporting a problem. It also appears in server logs.
+            details:
+              type: array
+              items:
+                type: object
+                required: [field, message]
+                properties:
+                  field:
+                    type: string
+                  message:
+                    type: string
+
+    NextCursor:
+      type: [string, 'null']
+      description: Pass as `cursor` to fetch the next page. `null` on the last page.
+
+    User:
+      type: object
+      required: [id, email, created_at]
+      properties:
+        id:
+          type: string
+          examples: [usr_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        email:
+          type: string
+          format: email
+        created_at:
+          type: string
+          format: date-time
+
+    Credentials:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 128
+
+    Session:
+      type: object
+      required: [token, expires_at, user]
+      properties:
+        token:
+          type: string
+          description: 'Send as `Authorization: Bearer <token>`.'
+        expires_at:
+          type: string
+          format: date-time
+        user:
+          $ref: '#/components/schemas/User'
+
+    ProjectSettings:
+      type: object
+      required: [max_attempts, timeout_seconds, retention_days]
+      properties:
+        max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 12
+          default: 8
+          description: Total attempts, including the first, before a delivery becomes `dead`.
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 30
+          default: 10
+          description: Per-request timeout for deliveries.
+        retention_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+          default: 30
+          description: Events, deliveries and attempts older than this are deleted by the daily cleanup job.
+
+    Project:
+      type: object
+      required: [id, name, settings, created_at]
+      properties:
+        id:
+          type: string
+          examples: [prj_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        name:
+          type: string
+        settings:
+          $ref: '#/components/schemas/ProjectSettings'
+        created_at:
+          type: string
+          format: date-time
+
+    ProjectCreate:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        settings:
+          $ref: '#/components/schemas/ProjectSettingsPatch'
+
+    ProjectSettingsPatch:
+      type: object
+      description: Any subset of the settings. Omitted fields keep their default (on create) or current value (on update).
+      properties:
+        max_attempts:
+          type: integer
+          minimum: 1
+          maximum: 12
+        timeout_seconds:
+          type: integer
+          minimum: 1
+          maximum: 30
+        retention_days:
+          type: integer
+          minimum: 1
+          maximum: 90
+
+    ProjectUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        settings:
+          $ref: '#/components/schemas/ProjectSettingsPatch'
+
+    ApiKey:
+      type: object
+      required: [id, name, prefix, created_at, last_used_at, revoked_at]
+      properties:
+        id:
+          type: string
+          examples: [key_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        name:
+          type: string
+        prefix:
+          type: string
+          description: The first characters of the key, safe to display so people can tell keys apart.
+          examples: [fwk_a1b2c3d4]
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+        revoked_at:
+          type: [string, 'null']
+          format: date-time
+
+    ApiKeyCreated:
+      allOf:
+        - $ref: '#/components/schemas/ApiKey'
+        - type: object
+          required: [key]
+          properties:
+            key:
+              type: string
+              description: The full API key. Shown only in this response.
+
+    EndpointStatus:
+      type: string
+      enum: [active, disabled]
+
+    Endpoint:
+      type: object
+      required:
+        - id
+        - url
+        - description
+        - event_types
+        - status
+        - consecutive_failures
+        - disabled_reason
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          examples: [ep_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        description:
+          type: string
+          maxLength: 500
+        event_types:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+          description: Event types this endpoint receives. Use `["*"]` to receive every event.
+        status:
+          $ref: '#/components/schemas/EndpointStatus'
+        consecutive_failures:
+          type: integer
+          minimum: 0
+          description: Failed attempts in a row since the last success.
+        disabled_reason:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    EndpointCreate:
+      type: object
+      required: [url, event_types]
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        description:
+          type: string
+          maxLength: 500
+        event_types:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+            pattern: '^(\*|[a-z0-9][a-z0-9_.-]{0,127})$'
+
+    EndpointUpdate:
+      type: object
+      minProperties: 1
+      properties:
+        url:
+          type: string
+          format: uri
+          maxLength: 2048
+        description:
+          type: string
+          maxLength: 500
+        event_types:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+            pattern: '^(\*|[a-z0-9][a-z0-9_.-]{0,127})$'
+        status:
+          $ref: '#/components/schemas/EndpointStatus'
+
+    SigningSecret:
+      type: object
+      required: [secret, created_at, expires_at]
+      properties:
+        secret:
+          type: string
+          description: Used to verify signatures. Treat it like a password.
+          examples: [whsec_MfKQ9r8GKYqrTwjGzbjnLK8mYZqP3eT1]
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: Set on a secret that has been rotated out. `null` for the current secret.
+
+    EndpointWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/Endpoint'
+        - type: object
+          required: [secret]
+          properties:
+            secret:
+              $ref: '#/components/schemas/SigningSecret'
+
+    EventCreate:
+      type: object
+      required: [event_type, payload]
+      properties:
+        event_type:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_.-]{0,127}$'
+          description: Lowercase, dot-separated by convention, for example `order.completed`.
+          examples: [order.completed]
+        payload:
+          type: object
+          additionalProperties: true
+          description: Any JSON object. Together with the rest of the request it must stay under 256 KB.
+
+    Event:
+      type: object
+      required: [id, event_type, payload, idempotency_key, created_at]
+      properties:
+        id:
+          type: string
+          examples: [evt_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        event_type:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+        idempotency_key:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    EventAccepted:
+      allOf:
+        - $ref: '#/components/schemas/Event'
+        - type: object
+          required: [deliveries_created]
+          properties:
+            deliveries_created:
+              type: integer
+              minimum: 0
+              description: Number of deliveries scheduled. `0` means no active endpoint matched.
+
+    DeliveryStatus:
+      type: string
+      enum: [pending, in_flight, succeeded, dead]
+      description: |
+        - `pending`: waiting for its first or next attempt (see `next_attempt_at`).
+        - `in_flight`: a worker holds a lease and is attempting it now.
+        - `succeeded`: the endpoint returned a 2xx.
+        - `dead`: retries are exhausted. Replay it manually.
+
+    Delivery:
+      type: object
+      required:
+        - id
+        - event_id
+        - endpoint_id
+        - status
+        - attempt_count
+        - next_attempt_at
+        - last_error
+        - created_at
+      properties:
+        id:
+          type: string
+          examples: [dlv_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        event_id:
+          type: string
+        endpoint_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/DeliveryStatus'
+        attempt_count:
+          type: integer
+          minimum: 0
+        next_attempt_at:
+          type: [string, 'null']
+          format: date-time
+          description: When the next attempt is due. `null` once the delivery is `succeeded` or `dead`.
+        last_error:
+          type: [string, 'null']
+        created_at:
+          type: string
+          format: date-time
+
+    Attempt:
+      type: object
+      required:
+        - id
+        - attempt_number
+        - started_at
+        - duration_ms
+        - response_status
+        - response_body_snippet
+        - error
+      properties:
+        id:
+          type: string
+          examples: [att_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        attempt_number:
+          type: integer
+          minimum: 1
+        started_at:
+          type: string
+          format: date-time
+        duration_ms:
+          type: integer
+          minimum: 0
+        response_status:
+          type: [integer, 'null']
+          description: HTTP status from the endpoint. `null` if no response was received (timeout, DNS or connection error, blocked address).
+        response_body_snippet:
+          type: [string, 'null']
+          maxLength: 4096
+          description: The first 4 KB of the response body.
+        error:
+          type: [string, 'null']
+          description: Transport-level error, if any.
+
+    DeliveryDetail:
+      allOf:
+        - $ref: '#/components/schemas/Delivery'
+        - type: object
+          required: [attempts]
+          properties:
+            attempts:
+              type: array
+              items:
+                $ref: '#/components/schemas/Attempt'
+
+    WebhookEnvelope:
+      type: object
+      description: The JSON body delivered to your endpoint.
+      required: [id, type, created_at, data]
+      properties:
+        id:
+          type: string
+          description: The event ID. Same value as the `webhook-id` header.
+          examples: [evt_01HZX3K9Q2W8N4V7B6M5T1R0YD]
+        type:
+          type: string
+          description: The event type.
+          examples: [order.completed]
+        created_at:
+          type: string
+          format: date-time
+        data:
+          type: object
+          additionalProperties: true
+          description: The payload you submitted.

@@ -1,0 +1,85 @@
+# FireWebhook developer commands. Run `make help`.
+-include .env
+export
+
+.DEFAULT_GOAL := help
+.PHONY: help setup doctor fmt fmt-check vet lint test test-integration test-race check \
+        build tidy run-api run-worker db-up db-down db-reset db-psql \
+        migrate-up migrate-down migrate-new up-app down-app openapi-lint
+
+help: ## Show this help
+	@grep -hE '^[a-zA-Z_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
+
+setup: ## First-time setup (make setup MODULE=github.com/you/firewebhook); re-run after each batch
+	sh scripts/setup.sh
+
+doctor: ## Check that your machine and repo are ready
+	sh scripts/doctor.sh
+
+fmt: ## Format code
+	gofmt -w .
+
+fmt-check: ## Fail if any file needs gofmt (what CI runs)
+	@test -z "$$(gofmt -l .)" || (echo "needs gofmt:"; gofmt -l .; exit 1)
+
+vet: ## go vet
+	go vet ./...
+
+lint: ## golangci-lint (install: https://golangci-lint.run/welcome/install/)
+	golangci-lint run
+
+test: ## Unit tests (no database needed)
+	go test ./internal/...
+
+test-integration: ## Integration tests (needs `make db-up`)
+	go test -count=1 ./test/...
+
+test-race: ## Every test with the race detector (needs `make db-up`; what CI runs)
+	go test -race -count=1 ./...
+
+check: fmt-check vet test-race ## Everything CI checks except lint
+
+build: ## Build both binaries into ./bin
+	go build -o bin/api ./cmd/api
+	go build -o bin/worker ./cmd/worker
+
+tidy: ## Sync go.mod and go.sum
+	go mod tidy
+
+run-api: ## Run the API locally (needs `make db-up` and `make migrate-up`)
+	go run ./cmd/api
+
+run-worker: ## Run the worker locally
+	go run ./cmd/worker
+
+db-up: ## Start Postgres and wait until it is healthy
+	docker compose up -d --wait db
+
+db-down: ## Stop Postgres (keeps data)
+	docker compose stop db
+
+db-reset: ## Delete all local data and start a fresh Postgres
+	docker compose down -v
+	docker compose up -d --wait db
+
+db-psql: ## Open a psql shell
+	docker compose exec db psql -U $${POSTGRES_USER:-firewebhook} -d $${POSTGRES_DB:-firewebhook}
+
+migrate-up: ## Apply all pending migrations
+	docker compose --profile tools run --rm migrate up
+
+migrate-down: ## Roll back the last migration
+	docker compose --profile tools run --rm migrate down 1
+
+migrate-new: ## Create a migration: make migrate-new name=add_something
+	@test -n "$(name)" || (echo "usage: make migrate-new name=add_something" && exit 1)
+	docker compose --profile tools run --rm --user $$(id -u):$$(id -g) migrate create -ext sql -dir /migrations -seq $(name)
+
+up-app: ## Build and run db + api + worker in containers
+	docker compose --profile app up --build -d
+
+down-app: ## Stop everything
+	docker compose --profile app down
+
+openapi-lint: ## Lint docs/openapi.yaml
+	docker run --rm -v "$(CURDIR)":/spec redocly/cli lint docs/openapi.yaml

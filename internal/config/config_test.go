@@ -1,0 +1,150 @@
+package config
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// clearEnv blanks every variable Load reads so tests do not depend on the
+// developer's shell.
+func clearEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"APP_ENV", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "HTTP_ADDR",
+		"SHUTDOWN_TIMEOUT", "JWT_SECRET", "SESSION_TTL", "SECRETS_ENCRYPTION_KEY",
+		"WORKER_CONCURRENCY", "WORKER_POLL_INTERVAL",
+		"WORKER_LEASE_DURATION", "WORKER_REAPER_INTERVAL",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func TestLoadDefaults(t *testing.T) {
+	clearEnv(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.Env != "dev" || c.LogFormat != "text" || c.HTTPAddr != ":8080" {
+		t.Errorf("unexpected defaults: %+v", c)
+	}
+	if c.WorkerConcurrency != 10 || c.LeaseDuration != 60*time.Second {
+		t.Errorf("unexpected worker defaults: %+v", c)
+	}
+}
+
+func TestLoadProdDefaultsToJSONLogs(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("APP_ENV", "prod")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if c.LogFormat != "json" || !c.IsProd() {
+		t.Errorf("want json logs in prod, got %+v", c)
+	}
+}
+
+func TestLoadReportsAllMalformedValues(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("WORKER_CONCURRENCY", "ten")
+	t.Setenv("SHUTDOWN_TIMEOUT", "soon")
+	t.Setenv("SECRETS_ENCRYPTION_KEY", "!!!not-base64!!!")
+	t.Setenv("APP_ENV", "staging")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, want := range []string{"WORKER_CONCURRENCY", "SHUTDOWN_TIMEOUT", "SECRETS_ENCRYPTION_KEY", "APP_ENV"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %s", err, want)
+		}
+	}
+}
+
+func TestValidateAPI(t *testing.T) {
+	good := Config{
+		DatabaseURL:     "postgres://x",
+		SecretsKey:      make([]byte, 32),
+		JWTSecret:       strings.Repeat("s", 32),
+		SessionTTL:      time.Hour,
+		HTTPAddr:        ":8080",
+		ShutdownTimeout: time.Second,
+	}
+	if err := good.ValidateAPI(); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"no database", func(c *Config) { c.DatabaseURL = "" }, "DATABASE_URL"},
+		{"short jwt secret", func(c *Config) { c.JWTSecret = "short" }, "JWT_SECRET"},
+		{"zero session ttl", func(c *Config) { c.SessionTTL = 0 }, "SESSION_TTL"},
+		{"short encryption key", func(c *Config) { c.SecretsKey = make([]byte, 16) }, "SECRETS_ENCRYPTION_KEY"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := good
+			tt.mutate(&c)
+			err := c.ValidateAPI()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("want error mentioning %s, got %v", tt.want, err)
+			}
+		})
+	}
+}
+
+func TestValidateWorker(t *testing.T) {
+	good := Config{
+		DatabaseURL:        "postgres://x",
+		SecretsKey:         make([]byte, 32),
+		ShutdownTimeout:    time.Second,
+		WorkerConcurrency:  4,
+		WorkerPollInterval: time.Second,
+		LeaseDuration:      60 * time.Second,
+		ReaperInterval:     15 * time.Second,
+	}
+	if err := good.ValidateWorker(); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"zero concurrency", func(c *Config) { c.WorkerConcurrency = 0 }, "WORKER_CONCURRENCY"},
+		{"lease shorter than max request timeout", func(c *Config) { c.LeaseDuration = 20 * time.Second }, "WORKER_LEASE_DURATION"},
+		{"reaper slower than lease", func(c *Config) { c.ReaperInterval = 2 * time.Minute }, "WORKER_REAPER_INTERVAL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := good
+			tt.mutate(&c)
+			err := c.ValidateWorker()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("want error mentioning %s, got %v", tt.want, err)
+			}
+		})
+	}
+}
+
+func TestWorkerDoesNotNeedJWTSecret(t *testing.T) {
+	c := Config{
+		DatabaseURL:        "postgres://x",
+		SecretsKey:         make([]byte, 32),
+		ShutdownTimeout:    time.Second,
+		WorkerConcurrency:  1,
+		WorkerPollInterval: time.Second,
+		LeaseDuration:      MinLeaseDuration,
+		ReaperInterval:     time.Second,
+	}
+	if err := c.ValidateWorker(); err != nil {
+		t.Fatalf("worker should not require JWT_SECRET: %v", err)
+	}
+}

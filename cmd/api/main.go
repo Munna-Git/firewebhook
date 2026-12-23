@@ -1,0 +1,90 @@
+// Command api runs the FireWebhook HTTP API.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Munna-Git/firewebhook/internal/config"
+	"github.com/Munna-Git/firewebhook/internal/obs"
+	"github.com/Munna-Git/firewebhook/internal/server"
+	"github.com/Munna-Git/firewebhook/internal/store/postgres"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "api:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	if err := cfg.ValidateAPI(); err != nil {
+		return fmt.Errorf("invalid config: %w", err)
+	}
+
+	logger, err := obs.NewLogger(os.Stdout, cfg.LogLevel, cfg.LogFormat, "api")
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(logger)
+
+	// ctx is cancelled on Ctrl+C or SIGTERM (what Docker and Kubernetes send).
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	srv := &http.Server{
+		Addr: cfg.HTTPAddr,
+		Handler: server.NewHandler(server.Options{
+			Logger:     logger,
+			Pool:       pool,
+			JWTSecret:  cfg.JWTSecret,
+			SessionTTL: cfg.SessionTTL,
+			Prod:       cfg.IsProd(),
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	serveErr := make(chan error, 1)
+	go func() {
+		logger.Info("api listening", slog.String("addr", cfg.HTTPAddr), slog.String("env", cfg.Env))
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- err
+		}
+	}()
+
+	select {
+	case err := <-serveErr:
+		return err
+	case <-ctx.Done():
+	}
+
+	logger.Info("shutdown signal received, draining requests")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("graceful shutdown: %w", err)
+	}
+	logger.Info("api stopped cleanly")
+	return nil
+}
