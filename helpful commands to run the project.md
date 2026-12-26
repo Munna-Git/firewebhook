@@ -39,3 +39,9 @@ Remove-Item "$env:TEMP\fw-batch" -Recurse -Force -ErrorAction SilentlyContinue
 Expand-Archive "$HOME\Downloads\firewebhook-batch3.zip" -DestinationPath "$env:TEMP\fw-batch" -Force
 
 Copy-Item "$env:TEMP\fw-batch\firewebhook\*" -Destination "." -Recurse -Force
+
+
+
+Remove-Item -Recurse -Force "$env:TEMP\fw-batch" -ErrorAction SilentlyContinue
+Expand-Archive -Force "$HOME\Downloads\firewebhook-batch4.zip" "$env:TEMP\fw-batch"
+Copy-Item -Recurse -Force "$env:TEMP\fw-batch\firewebhook\*" .

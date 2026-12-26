@@ -1,0 +1,60 @@
+# Alert rules. Each one says what is wrong and what to check first; see
+# docs/operations.md for the full runbook. Tested by alerts_test.yml
+# (make check-monitoring).
+groups:
+  - name: firewebhook
+    rules:
+      - alert: FireWebhookTargetDown
+        expr: up{job=~"firewebhook-.*"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} on {{ $labels.instance }} is not being scraped"
+          description: "The process is down or its metrics port is unreachable."
+
+      - alert: FireWebhookDeliveryBacklog
+        expr: max(firewebhook_oldest_due_delivery_age_seconds) > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Deliveries are waiting more than 5 minutes past their due time"
+          description: "Workers are not keeping up, or none are running. Oldest due delivery: {{ $value | humanizeDuration }}."
+
+      - alert: FireWebhookQueueStatsUnavailable
+        expr: max(firewebhook_queue_stats_up) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Workers cannot read queue statistics from PostgreSQL"
+          description: "The database may be down or overloaded."
+
+      - alert: FireWebhookDeadLetters
+        expr: sum(rate(firewebhook_deliveries_processed_total{outcome="dead"}[15m])) * 900 > 50
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 50 deliveries went dead in 15 minutes"
+          description: "A customer endpoint is probably failing for good. Check the dead deliveries by endpoint."
+
+      - alert: FireWebhookWorkerCrashRecovery
+        expr: sum(increase(firewebhook_deliveries_reaped_total[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Deliveries were recovered from a worker that stopped mid-delivery"
+          description: "A worker crashed, was killed, or hung past its lease. Check worker restarts and logs."
+
+      - alert: FireWebhookAPIErrors
+        expr: |
+          sum(rate(firewebhook_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(firewebhook_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of API requests fail with a server error"
+          description: "Look up request_id values from 500 responses in the API logs."

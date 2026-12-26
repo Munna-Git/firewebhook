@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/Munna-Git/firewebhook/internal/obs"
 )
 
 // requestID assigns every request an ID, exposes it as the X-Request-ID
@@ -55,6 +57,20 @@ func accessLog(logger *slog.Logger) gin.HandlerFunc {
 			slog.Int("status", status),
 			slog.Duration("duration", time.Since(start)),
 		)
+	}
+}
+
+// observe records every request in the HTTP metrics. It labels by route
+// pattern, so /v1/endpoints/ep_1 and /v1/endpoints/ep_2 share one series.
+func observe(m *obs.HTTPMetrics) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		route := c.FullPath()
+		if route == "" {
+			route = "unmatched" // 404s for unknown paths: one series, not one per path
+		}
+		m.ObserveRequest(c.Request.Method, route, c.Writer.Status(), time.Since(start))
 	}
 }
 

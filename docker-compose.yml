@@ -73,5 +73,32 @@ services:
     ports:
       - "9000:9000"
 
+  # ---- observability profile: make up-observability ----
+  # Prometheus scrapes the api and worker containers on their metrics ports
+  # (9101 and 9102, never published to the host); Grafana shows the
+  # FireWebhook dashboard. Local use only: Grafana allows anonymous viewing.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: ["observability"]
+    volumes:
+      - ./deploy/prometheus:/etc/prometheus:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    profiles: ["observability"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
 volumes:
   pgdata:

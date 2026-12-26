@@ -1,0 +1,88 @@
+# Unit tests for alerts.yml: promtool test rules deploy/prometheus/alerts_test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: backlog fires only after five minutes over the threshold
+    interval: 1m
+    input_series:
+      - series: firewebhook_oldest_due_delivery_age_seconds{instance="w1"}
+        values: "0 0 400 400 400 400 400 400 400"
+      - series: firewebhook_oldest_due_delivery_age_seconds{instance="w2"}
+        values: "0 0 400 400 400 400 400 400 400"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: FireWebhookDeliveryBacklog
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: FireWebhookDeliveryBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Deliveries are waiting more than 5 minutes past their due time"
+              description: "Workers are not keeping up, or none are running. Oldest due delivery: 6m 40s."
+
+  - name: a healthy queue never alerts
+    interval: 1m
+    input_series:
+      - series: firewebhook_oldest_due_delivery_age_seconds{instance="w1"}
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FireWebhookDeliveryBacklog
+        exp_alerts: []
+
+  - name: a down target alerts after two minutes
+    interval: 1m
+    input_series:
+      - series: up{job="firewebhook-worker", instance="worker:9102"}
+        values: "1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: FireWebhookTargetDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: FireWebhookTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: firewebhook-worker
+              instance: worker:9102
+            exp_annotations:
+              summary: "firewebhook-worker on worker:9102 is not being scraped"
+              description: "The process is down or its metrics port is unreachable."
+
+  - name: one reaped delivery raises the crash-recovery warning
+    interval: 1m
+    input_series:
+      - series: firewebhook_deliveries_reaped_total{result="requeued", instance="w1"}
+        values: "0 0 1 1"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FireWebhookWorkerCrashRecovery
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Deliveries were recovered from a worker that stopped mid-delivery"
+              description: "A worker crashed, was killed, or hung past its lease. Check worker restarts and logs."
+
+  - name: server errors above 5 percent alert
+    interval: 1m
+    input_series:
+      - series: firewebhook_http_requests_total{status="200", route="/v1/events", method="POST"}
+        values: "0+90x15"
+      - series: firewebhook_http_requests_total{status="500", route="/v1/events", method="POST"}
+        values: "0+10x15"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: FireWebhookAPIErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "More than 5% of API requests fail with a server error"
+              description: "Look up request_id values from 500 responses in the API logs."

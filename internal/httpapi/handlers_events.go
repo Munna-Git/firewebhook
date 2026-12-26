@@ -30,6 +30,7 @@ func (a *api) createEvent(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	a.metrics.EventIngested(res.Duplicate)
 	status := http.StatusAccepted
 	if res.Duplicate {
 		status = http.StatusOK

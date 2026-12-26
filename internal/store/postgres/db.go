@@ -19,8 +19,11 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// uniqueViolation is PostgreSQL's SQLSTATE for a UNIQUE constraint failure.
-const uniqueViolation = "23505"
+// PostgreSQL SQLSTATE codes we translate.
+const (
+	uniqueViolation     = "23505" // a UNIQUE constraint failed
+	foreignKeyViolation = "23503" // a referenced row does not exist (or was just deleted)
+)
 
 // mapErr converts driver errors into domain errors.
 func mapErr(err error) error {
@@ -31,8 +34,14 @@ func mapErr(err error) error {
 		return domain.ErrNotFound
 	}
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == uniqueViolation {
-		return domain.ErrConflict
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case uniqueViolation:
+			return domain.ErrConflict
+		case foreignKeyViolation:
+			// For example, replaying an event at the moment retention deletes it.
+			return domain.ErrNotFound
+		}
 	}
 	return err
 }

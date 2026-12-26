@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Munna-Git/firewebhook/internal/app"
+	"github.com/Munna-Git/firewebhook/internal/obs"
 )
 
 // ReadinessFunc reports whether the service's dependencies are usable.
@@ -37,6 +38,9 @@ type Deps struct {
 	// RateLimitPerSecond limits each project's API traffic (burst is twice
 	// that). Zero disables the limit.
 	RateLimitPerSecond float64
+	// Metrics records request and ingestion metrics; nil records nothing.
+	Metrics *obs.HTTPMetrics
+
 	// TrustedProxies lists the proxies whose X-Forwarded-For header may be
 	// believed when working out a client's IP. Empty means trust none: the
 	// socket address is used, so the header cannot be used to dodge rate limits.
@@ -52,6 +56,7 @@ type api struct {
 	endpoints  *app.Endpoints
 	events     *app.Events
 	deliveries *app.Deliveries
+	metrics    *obs.HTTPMetrics
 }
 
 // authBurst and authPerMinute limit signup and login attempts per client IP:
@@ -71,7 +76,12 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	if err := r.SetTrustedProxies(d.TrustedProxies); err != nil {
 		return nil, fmt.Errorf("invalid trusted proxies: %w", err)
 	}
-	r.Use(requestID(), accessLog(d.Logger), recoverPanics(d.Logger))
+	r.Use(requestID(), observe(d.Metrics), accessLog(d.Logger), recoverPanics(d.Logger))
+
+	// Unknown paths get the documented JSON error, not Gin's plain-text page.
+	r.NoRoute(func(c *gin.Context) {
+		writeError(c, http.StatusNotFound, "not_found", "No such endpoint. See docs/openapi.yaml for the API.")
+	})
 
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
@@ -94,6 +104,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	a := &api{
 		log: d.Logger, auth: d.Auth, projects: d.Projects, apiKeys: d.APIKeys,
 		endpoints: d.Endpoints, events: d.Events, deliveries: d.Deliveries,
+		metrics: d.Metrics,
 	}
 
 	var projectLimiter *rateLimiter

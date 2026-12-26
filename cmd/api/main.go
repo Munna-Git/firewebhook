@@ -50,6 +50,20 @@ func run() error {
 	}
 	defer pool.Close()
 
+	reg := obs.NewRegistry()
+	httpMetrics := obs.NewHTTPMetrics(reg)
+	if cfg.APIMetricsAddr != "" {
+		metricsSrv, err := obs.StartMetricsServer(cfg.APIMetricsAddr, reg, logger)
+		if err != nil {
+			return fmt.Errorf("metrics server on %s: %w", cfg.APIMetricsAddr, err)
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = metricsSrv.Stop(ctx)
+		}()
+	}
+
 	handler, err := server.NewHandler(server.Options{
 		Logger:                 logger,
 		Pool:                   pool,
@@ -59,6 +73,7 @@ func run() error {
 		AllowLocalDestinations: cfg.AllowLocalDestinations,
 		RateLimitPerSecond:     cfg.RateLimitPerSecond,
 		TrustedProxies:         cfg.TrustedProxies,
+		Metrics:                httpMetrics,
 	})
 	if err != nil {
 		return err

@@ -37,6 +37,7 @@ info:
     - List endpoints use cursor pagination: pass `next_cursor` back as `cursor`.
     - A resource that belongs to another project is reported as `404`, never
       `403`, so IDs cannot be probed across tenants.
+    - An unknown path also returns `404` with the `Error` schema (code `not_found`).
     - Errors always use the `Error` schema.
 
     ## Verifying signatures
@@ -53,7 +54,11 @@ servers:
 
 tags:
   - name: Operations
-    description: Health, readiness and metrics. Not authenticated; do not expose `/metrics` publicly.
+    description: |
+      Health and readiness probes, not authenticated. Prometheus metrics are
+      not served on this port: each process exposes `/metrics` on a separate
+      internal port (`API_METRICS_ADDR`, default `:9101`; `WORKER_METRICS_ADDR`,
+      default `:9102`) that should never be published to the internet.
   - name: Auth
     description: Dashboard accounts and sessions.
   - name: Projects
@@ -113,20 +118,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-
-  /metrics:
-    get:
-      tags: [Operations]
-      operationId: getMetrics
-      summary: Prometheus metrics
-      security: []
-      responses:
-        '200':
-          description: Metrics in the Prometheus text exposition format.
-          content:
-            text/plain:
-              schema:
-                type: string
 
   /v1/auth/signup:
     post:

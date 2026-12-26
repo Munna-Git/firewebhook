@@ -84,3 +84,15 @@ func TestNewRouterRejectsBadTrustedProxies(t *testing.T) {
 		t.Fatal("an invalid trusted proxy was accepted")
 	}
 }
+
+func TestUnknownRouteUsesErrorSchema(t *testing.T) {
+	r := newTestRouter(func(context.Context) error { return nil })
+	w := get(r, "/no/such/path")
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("got status %d", w.Code)
+	}
+	var body errorBody
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Error.Code != "not_found" || body.Error.RequestID == "" {
+		t.Errorf("want a JSON not_found error with a request_id, got %q (err %v)", w.Body.String(), err)
+	}
+}

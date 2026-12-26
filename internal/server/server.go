@@ -13,6 +13,7 @@ import (
 
 	"github.com/Munna-Git/firewebhook/internal/app"
 	"github.com/Munna-Git/firewebhook/internal/httpapi"
+	"github.com/Munna-Git/firewebhook/internal/obs"
 	"github.com/Munna-Git/firewebhook/internal/security"
 	"github.com/Munna-Git/firewebhook/internal/store/postgres"
 )
@@ -36,6 +37,8 @@ type Options struct {
 	RateLimitPerSecond float64
 	// TrustedProxies are the proxies whose X-Forwarded-For is believed.
 	TrustedProxies []string
+	// Metrics records request and ingestion metrics; nil records nothing.
+	Metrics *obs.HTTPMetrics
 }
 
 // NewHandler builds the complete API. It fails only on invalid configuration,
@@ -70,6 +73,7 @@ func NewHandler(o Options) (http.Handler, error) {
 
 		RateLimitPerSecond: o.RateLimitPerSecond,
 		TrustedProxies:     o.TrustedProxies,
+		Metrics:            o.Metrics,
 	})
 	if err != nil {
 		return nil, err
