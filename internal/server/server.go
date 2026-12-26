@@ -31,6 +31,11 @@ type Options struct {
 	AllowLocalDestinations bool
 	// Resolver overrides DNS lookups when validating endpoint URLs (tests).
 	Resolver security.Resolver
+
+	// RateLimitPerSecond limits each project's API traffic; zero disables it.
+	RateLimitPerSecond float64
+	// TrustedProxies are the proxies whose X-Forwarded-For is believed.
+	TrustedProxies []string
 }
 
 // NewHandler builds the complete API. It fails only on invalid configuration,
@@ -45,19 +50,29 @@ func NewHandler(o Options) (http.Handler, error) {
 	projects := postgres.NewProjectStore(o.Pool)
 	apiKeys := postgres.NewAPIKeyStore(o.Pool)
 	endpoints := postgres.NewEndpointStore(o.Pool)
+	events := postgres.NewEventStore(o.Pool)
+	deliveries := postgres.NewDeliveryStore(o.Pool)
 	audit := postgres.NewAuditStore(o.Pool)
-	urls := security.NewURLValidator(o.AllowLocalDestinations, o.Resolver)
 
 	sessions := security.NewSessionTokens(o.JWTSecret, o.SessionTTL)
+	urls := security.NewURLValidator(o.AllowLocalDestinations, o.Resolver)
 
-	return httpapi.NewRouter(httpapi.Deps{
-		Logger:   o.Logger,
-		Ready:    o.Pool.Ping,
-		Sessions: sessions,
-		Auth:     app.NewAuth(users, sessions),
-		Projects: app.NewProjects(projects),
-		APIKeys:  app.NewAPIKeys(apiKeys, projects),
+	router, err := httpapi.NewRouter(httpapi.Deps{
+		Logger:     o.Logger,
+		Ready:      o.Pool.Ping,
+		Sessions:   sessions,
+		Auth:       app.NewAuth(users, sessions),
+		Projects:   app.NewProjects(projects),
+		APIKeys:    app.NewAPIKeys(apiKeys, projects),
+		Endpoints:  app.NewEndpoints(endpoints, audit, box, urls),
+		Events:     app.NewEvents(events, endpoints, deliveries, audit),
+		Deliveries: app.NewDeliveries(deliveries, audit),
 
-		Endpoints: app.NewEndpoints(endpoints, audit, box, urls),
-	}), nil
+		RateLimitPerSecond: o.RateLimitPerSecond,
+		TrustedProxies:     o.TrustedProxies,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return router, nil
 }

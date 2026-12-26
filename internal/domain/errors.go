@@ -12,6 +12,13 @@ var (
 	ErrConflict           = errors.New("conflict")
 	ErrEmailTaken         = errors.New("email already registered")
 	ErrInvalidCredentials = errors.New("invalid email or password")
+
+	// ErrIdempotencyConflict: an Idempotency-Key was reused with a different request.
+	ErrIdempotencyConflict = errors.New("idempotency key reused with a different request")
+	// ErrNotReplayable: the delivery is still pending or in flight.
+	ErrNotReplayable = errors.New("delivery cannot be replayed in its current state")
+	// ErrEndpointDisabled: the endpoint is disabled or deleted, so nothing can be sent to it.
+	ErrEndpointDisabled = errors.New("endpoint is disabled or deleted")
 )
 
 // FieldError describes one invalid input field.

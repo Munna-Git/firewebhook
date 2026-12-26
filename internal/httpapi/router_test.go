@@ -15,14 +15,17 @@ import (
 )
 
 func newTestRouter(ready ReadinessFunc) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return NewRouter(Deps{Logger: logger, Ready: ready})
+	r, err := NewRouter(Deps{Logger: logger, Ready: ready})
+	if err != nil {
+		panic(err)
+	}
+	return r
 }
 
 func get(r http.Handler, path string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	r.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil))
 	return w
 }
 
@@ -71,5 +74,13 @@ func TestPanicBecomesJSON500(t *testing.T) {
 	var body errorBody
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Error.Code != "internal_error" {
 		t.Errorf("unexpected body %s (err %v)", w.Body.String(), err)
+	}
+}
+
+func TestNewRouterRejectsBadTrustedProxies(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	_, err := NewRouter(Deps{Logger: logger, Ready: func(context.Context) error { return nil }, TrustedProxies: []string{"not-an-ip"}})
+	if err == nil {
+		t.Fatal("an invalid trusted proxy was accepted")
 	}
 }

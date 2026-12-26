@@ -15,6 +15,7 @@ type APIKeyStore struct{ db DBTX }
 // NewAPIKeyStore creates an APIKeyStore.
 func NewAPIKeyStore(db DBTX) *APIKeyStore { return &APIKeyStore{db: db} }
 
+//nolint:gosec // G101 false positive: a column list, not a credential
 const apiKeyColumns = `id, project_id, name, prefix, key_hash, created_at, last_used_at, revoked_at`
 
 func scanAPIKey(row pgx.Row) (*domain.APIKey, error) {

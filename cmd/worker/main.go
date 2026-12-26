@@ -12,6 +12,7 @@ import (
 	"github.com/Munna-Git/firewebhook/internal/config"
 	"github.com/Munna-Git/firewebhook/internal/obs"
 	"github.com/Munna-Git/firewebhook/internal/store/postgres"
+	"github.com/Munna-Git/firewebhook/internal/worker"
 )
 
 func main() {
@@ -36,26 +37,34 @@ func run() error {
 	}
 	slog.SetDefault(logger)
 
+	// ctx is cancelled on Ctrl+C or SIGTERM. The worker then stops claiming,
+	// finishes what is in flight (up to SHUTDOWN_TIMEOUT) and returns.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, int32(cfg.DBMaxConns)) //nolint:gosec // validated small positive int
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 
-	logger.Info("worker started",
-		slog.Int("concurrency", cfg.WorkerConcurrency),
-		slog.Duration("poll_interval", cfg.WorkerPollInterval),
-		slog.Duration("lease", cfg.LeaseDuration),
-	)
+	if cfg.AllowLocalDestinations {
+		logger.Warn("ALLOW_LOCAL_DESTINATIONS is on: SSRF protection is disabled (development only)")
+	}
 
-	// Week 5 replaces this wait with the claim -> send -> record loop, and
-	// week 6 adds the reaper. The shape stays the same: run until ctx is
-	// cancelled, then stop claiming and let in-flight work finish.
-	<-ctx.Done()
-
-	logger.Info("shutdown signal received")
-	return nil
+	w, err := worker.New(worker.Options{
+		Logger:                 logger,
+		Pool:                   pool,
+		SecretsKey:             cfg.SecretsKey,
+		AllowLocalDestinations: cfg.AllowLocalDestinations,
+		Concurrency:            cfg.WorkerConcurrency,
+		PollInterval:           cfg.WorkerPollInterval,
+		Lease:                  cfg.LeaseDuration,
+		ReaperInterval:         cfg.ReaperInterval,
+		ShutdownTimeout:        cfg.ShutdownTimeout,
+	})
+	if err != nil {
+		return err
+	}
+	return w.Run(ctx)
 }

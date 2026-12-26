@@ -643,7 +643,8 @@ paths:
       description: |
         Creates an `endpoint.test` event delivered only to this endpoint,
         regardless of its event-type filter. Useful to verify signatures
-        and connectivity.
+        and connectivity. Returns the queued delivery; poll it with
+        `GET /v1/deliveries/{delivery_id}` to see the attempt.
       security:
         - ApiKeyAuth: []
         - SessionAuth: []
@@ -676,10 +677,14 @@ paths:
         `202` means the event is durably stored and delivery is scheduled, not
         that any endpoint has received it yet.
 
-        **Idempotency.** `Idempotency-Key` is required. Retrying a request with
-        the same key and the same body returns the original event with `200`
-        and creates nothing new. Reusing a key with a different body returns
-        `409`.
+        **Idempotency.** `Idempotency-Key` is required (a missing key is a
+        `422`). Retrying a request with the same key and the same request
+        returns the original event with `200` and creates nothing new. "Same"
+        ignores formatting and key order in `payload`, but not values: reusing
+        a key with a different `event_type` or `payload` returns `409`. This
+        holds for concurrent requests too.
+
+        Events can only be submitted with an API key; a session token gets `401`.
       security:
         - ApiKeyAuth: []
       parameters:
@@ -913,9 +918,10 @@ paths:
       operationId: replayDelivery
       summary: Replay one delivery
       description: |
-        Only deliveries in `dead` or `succeeded` status can be replayed. The
-        delivery goes back to `pending` for an immediate attempt, its backoff
-        schedule restarts, and existing attempts are kept in the history.
+        Only deliveries in `dead` or `succeeded` status can be replayed, and
+        only while the endpoint is active. The delivery goes back to `pending`
+        for an immediate attempt and `attempt_count` restarts at 0, so the full
+        retry schedule applies again. Existing attempts stay in the history.
       security:
         - ApiKeyAuth: []
         - SessionAuth: []
@@ -931,7 +937,10 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The delivery is `pending` or `in_flight` and cannot be replayed yet.
+          description: |
+            The delivery cannot be replayed now: it is `pending` or `in_flight`
+            (code `delivery_not_replayable`), or its endpoint is disabled or
+            deleted (code `endpoint_disabled`).
           content:
             application/json:
               schema:

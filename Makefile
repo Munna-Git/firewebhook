@@ -4,7 +4,7 @@ export
 
 .DEFAULT_GOAL := help
 .PHONY: help setup doctor fmt fmt-check vet lint test test-integration test-race check \
-        build tidy run-api run-worker db-up db-down db-reset db-psql \
+        build tidy run-api run-worker run-receiver db-up db-down db-reset db-psql \
         migrate-up migrate-down migrate-new up-app down-app openapi-lint
 
 help: ## Show this help
@@ -34,14 +34,22 @@ test: ## Unit tests (no database needed)
 test-integration: ## Integration tests (needs `make db-up`)
 	go test -count=1 ./test/...
 
-test-race: ## Every test with the race detector (needs `make db-up`; what CI runs)
-	go test -race -count=1 ./...
+test-race: ## Every test, with the race detector when available (needs `make db-up`; what CI runs)
+	@if go test -race -count=1 -run '^$$' ./internal/obs >/dev/null 2>&1; then \
+		go test -race -count=1 ./... ; \
+	else \
+		echo "NOTE: the race detector is not available here (it needs cgo and a C compiler; on Windows"; \
+		echo "      install gcc via MSYS2, or run inside WSL). Running the tests WITHOUT -race;"; \
+		echo "      CI on Linux still runs them with -race."; \
+		go test -count=1 ./... ; \
+	fi
 
 check: fmt-check vet test-race ## Everything CI checks except lint
 
-build: ## Build both binaries into ./bin
+build: ## Build the binaries into ./bin
 	go build -o bin/api ./cmd/api
 	go build -o bin/worker ./cmd/worker
+	go build -o bin/testreceiver ./cmd/testreceiver
 
 tidy: ## Sync go.mod and go.sum
 	go mod tidy
@@ -51,6 +59,9 @@ run-api: ## Run the API locally (needs `make db-up` and `make migrate-up`)
 
 run-worker: ## Run the worker locally
 	go run ./cmd/worker
+
+run-receiver: ## Run the chaos test receiver on :9000 (paths: /ok /flaky/3 /status/500 /hang ...)
+	go run ./cmd/testreceiver
 
 db-up: ## Start Postgres and wait until it is healthy
 	docker compose up -d --wait db

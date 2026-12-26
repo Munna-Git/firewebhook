@@ -1,0 +1,9 @@
+# Keep LF line endings everywhere, including on Windows. CRLF breaks the shell
+# scripts ("set: Illegal option -"), makes `gofmt -l` flag every Go file, and
+# puts a stray carriage return at the end of every value read from .env.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.zip binary

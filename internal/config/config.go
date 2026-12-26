@@ -27,6 +27,14 @@ type Config struct {
 	SessionTTL time.Duration // how long a dashboard session token lasts
 	SecretsKey []byte        // 32-byte AES-256 key for endpoint secrets
 
+	// DBMaxConns caps the connection pool.
+	DBMaxConns int
+	// RateLimitPerSecond limits each project's API traffic; zero disables it.
+	RateLimitPerSecond float64
+	// TrustedProxies lists proxies whose X-Forwarded-For header is believed
+	// (for client IPs). Empty means none. Set it when running behind a reverse proxy.
+	TrustedProxies []string
+
 	// AllowLocalDestinations lets endpoints use http and private addresses
 	// (localhost, 10.x ...). Development only: it disables SSRF protection.
 	AllowLocalDestinations bool
@@ -66,6 +74,9 @@ func Load() (Config, error) {
 		JWTSecret:              l.str("JWT_SECRET", ""),
 		SessionTTL:             l.duration("SESSION_TTL", 24*time.Hour),
 		AllowLocalDestinations: l.boolean("ALLOW_LOCAL_DESTINATIONS", false),
+		DBMaxConns:             l.integer("DB_MAX_CONNS", 20),
+		RateLimitPerSecond:     l.float("RATE_LIMIT_RPS", 50),
+		TrustedProxies:         l.list("TRUSTED_PROXIES"),
 		WorkerConcurrency:      l.integer("WORKER_CONCURRENCY", 10),
 		WorkerPollInterval:     l.duration("WORKER_POLL_INTERVAL", time.Second),
 		LeaseDuration:          l.duration("WORKER_LEASE_DURATION", 60*time.Second),
@@ -137,6 +148,9 @@ func (c Config) validateShared() []error {
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("SHUTDOWN_TIMEOUT: must be positive"))
 	}
+	if c.DBMaxConns < 1 {
+		errs = append(errs, errors.New("DB_MAX_CONNS: must be at least 1"))
+	}
 	if c.AllowLocalDestinations && c.IsProd() {
 		errs = append(errs, errors.New("ALLOW_LOCAL_DESTINATIONS: must be false when APP_ENV=prod (it disables SSRF protection)"))
 	}
@@ -165,6 +179,30 @@ func (l *loader) integer(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+func (l *loader) float(key string, def float64) float64 {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f < 0 {
+		l.errs = append(l.errs, fmt.Errorf("%s: %q is not a non-negative number", key, v))
+		return def
+	}
+	return f
+}
+
+// list reads a comma-separated variable, trimming blanks and empty items.
+func (l *loader) list(key string) []string {
+	var out []string
+	for _, part := range strings.Split(os.Getenv(key), ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func (l *loader) boolean(key string, def bool) bool {

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+//nolint:gosec // G101: the local docker compose test database, not a real credential
 const defaultTestURL = "postgres://firewebhook:firewebhook@localhost:5432/firewebhook?sslmode=disable"
 
 // NewDB creates a brand-new, empty-but-migrated database for one test and
@@ -51,7 +52,7 @@ func NewDB(t testing.TB) *pgxpool.Pool {
 
 	poolCfg, _ := pgxpool.ParseConfig(base)
 	poolCfg.ConnConfig.Database = name
-	poolCfg.MaxConns = 8
+	poolCfg.MaxConns = 16
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		t.Fatalf("testutil: cannot connect to test database: %v", err)

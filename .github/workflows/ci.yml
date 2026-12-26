@@ -95,3 +95,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build --target api -t firewebhook-api .
       - run: docker build --target worker -t firewebhook-worker .
+      - run: docker build --target testreceiver -t firewebhook-testreceiver .

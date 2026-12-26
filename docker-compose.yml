@@ -62,5 +62,16 @@ services:
     restart: unless-stopped
     stop_grace_period: 40s   # longer than SHUTDOWN_TIMEOUT so graceful shutdown can finish
 
+  # Chaos receiver for experiments: register endpoints such as
+  # http://receiver:9000/flaky/3 (from inside compose) or
+  # http://localhost:9000/flaky/3 (when the API and worker run on your machine).
+  receiver:
+    profiles: ["app"]
+    build:
+      context: .
+      target: testreceiver
+    ports:
+      - "9000:9000"
+
 volumes:
   pgdata:

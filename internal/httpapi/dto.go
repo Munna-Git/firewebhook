@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/Munna-Git/firewebhook/internal/app"
@@ -129,4 +130,62 @@ func toSecretDTO(s app.Secret) secretDTO {
 type endpointWithSecretDTO struct {
 	endpointDTO
 	Secret secretDTO `json:"secret"`
+}
+
+type eventDTO struct {
+	ID             string          `json:"id"`
+	EventType      string          `json:"event_type"`
+	Payload        json.RawMessage `json:"payload"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+func toEventDTO(e domain.Event) eventDTO {
+	return eventDTO{ID: e.ID, EventType: e.Type, Payload: e.Payload, IdempotencyKey: e.IdempotencyKey, CreatedAt: e.CreatedAt.UTC()}
+}
+
+type eventAcceptedDTO struct {
+	eventDTO
+	DeliveriesCreated int `json:"deliveries_created"`
+}
+
+type deliveryDTO struct {
+	ID            string     `json:"id"`
+	EventID       string     `json:"event_id"`
+	EndpointID    string     `json:"endpoint_id"`
+	Status        string     `json:"status"`
+	AttemptCount  int        `json:"attempt_count"`
+	NextAttemptAt *time.Time `json:"next_attempt_at"`
+	LastError     *string    `json:"last_error"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+func toDeliveryDTO(d domain.Delivery) deliveryDTO {
+	return deliveryDTO{
+		ID: d.ID, EventID: d.EventID, EndpointID: d.EndpointID, Status: string(d.Status),
+		AttemptCount: d.AttemptCount, NextAttemptAt: utc(d.NextAttemptAt), LastError: d.LastError,
+		CreatedAt: d.CreatedAt.UTC(),
+	}
+}
+
+type attemptDTO struct {
+	ID                  string    `json:"id"`
+	AttemptNumber       int       `json:"attempt_number"`
+	StartedAt           time.Time `json:"started_at"`
+	DurationMS          int       `json:"duration_ms"`
+	ResponseStatus      *int      `json:"response_status"`
+	ResponseBodySnippet *string   `json:"response_body_snippet"`
+	Error               *string   `json:"error"`
+}
+
+func toAttemptDTO(a domain.Attempt) attemptDTO {
+	return attemptDTO{
+		ID: a.ID, AttemptNumber: a.Number, StartedAt: a.StartedAt.UTC(), DurationMS: a.DurationMS,
+		ResponseStatus: a.ResponseStatus, ResponseBodySnippet: a.ResponseBodySnippet, Error: a.Error,
+	}
+}
+
+type deliveryDetailDTO struct {
+	deliveryDTO
+	Attempts []attemptDTO `json:"attempts"`
 }
