@@ -1,0 +1,56 @@
+@import "tailwindcss";
+
+/*
+ * FireWebhook: a dispatch office, not a SaaS template.
+ * Cool paper, navy ink, hairline rules instead of shadowed cards. Colour is
+ * reserved for delivery state, and every state also has its own shape.
+ */
+@theme {
+  --color-paper: #f5f7fa;
+  --color-sheet: #ffffff;
+  --color-ink: #14213d;
+  --color-ink-soft: #4b5873;
+  --color-ink-faint: #7a859b;
+  --color-rule: #d8dde6;
+  --color-rule-strong: #b9c1cf;
+  --color-dispatch: #2457c5;
+  --color-dispatch-deep: #1b4399;
+  --color-ok: #1e7a4c;
+  --color-wait: #a35f0c;
+  --color-dead: #b42318;
+  --color-dead-wash: #fdf1f0;
+  --color-ok-wash: #eef7f2;
+
+  --font-sans: "Public Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "Cascadia Mono", Menlo, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: "tnum" 1;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    min-height: 100dvh;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-dispatch);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  ::selection {
+    background: #cfdcf7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

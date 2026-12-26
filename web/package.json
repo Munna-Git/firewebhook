@@ -1,0 +1,39 @@
+{
+  "name": "firewebhook-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3001",
+    "build": "next build",
+    "start": "next start --port 3001",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "gen:api": "openapi-typescript ../docs/openapi.yaml -o src/lib/api/schema.d.ts",
+    "check:api": "openapi-typescript ../docs/openapi.yaml -o .schema-check.d.ts && node scripts/compare-files.mjs src/lib/api/schema.d.ts .schema-check.d.ts",
+    "test:e2e": "playwright test"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "6.0.0",
+    "@fontsource-variable/public-sans": "6.0.0",
+    "next": "16.5.3",
+    "openapi-fetch": "0.17.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.19.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.3",
+    "openapi-typescript": "7.13.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
+  }
+}

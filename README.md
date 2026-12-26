@@ -17,6 +17,8 @@ Reliable, signed, at-least-once webhook delivery. Go, PostgreSQL, Next.js.
 - Prometheus metrics on internal ports, a Grafana dashboard and tested alert rules
 - A per-project data-retention job that never deletes an event with deliveries in progress
 - A load-test tool with measured results, including a `kill -9` crash test (`docs/benchmarks.md`)
+- A Next.js dashboard: delivery log, live attempt timeline, replay, endpoints, secrets, API keys
+- End-to-end browser tests (Playwright) against the real API and worker
 
 ## Guarantees and non-goals
 
@@ -27,7 +29,7 @@ Reliable, signed, at-least-once webhook delivery. Go, PostgreSQL, Next.js.
 
 ## Quickstart (development)
 
-Requirements: Go 1.26+, Docker (with Compose), make, openssl, perl.
+Requirements: Go 1.26+, Node 20.9+, Docker (with Compose), make, openssl, perl.
 
 ```bash
 make setup MODULE=github.com/<you>/firewebhook   # .env with generated secrets, go.mod, go mod tidy
@@ -38,6 +40,19 @@ make check                                        # format check, vet, all tests
 ```
 
 Run `make help` for every command. Re-run `make setup` whenever new files are added.
+
+## Dashboard
+
+```bash
+make web-install    # once
+make run-api        # terminal 1
+make run-worker     # terminal 2
+make web-dev        # terminal 3: http://localhost:3001
+```
+
+Create an account, a project and an endpoint, create an API key, and send an event with it (see
+the curl example on the API keys page). The delivery page shows every attempt on a timeline and
+updates live. `make up-app` runs the whole stack, dashboard included, in containers.
 
 ## See a delivery happen
 
@@ -108,6 +123,10 @@ are in `docs/benchmarks.md`.
 | `docs/benchmarks.md` | Load and crash test results |
 
 ## Tests
+
+- `make e2e`: Playwright drives the dashboard in a real browser against the real API, worker and
+  chaos receiver. It needs `make db-up`, and once, `cd web && npx playwright install chromium`.
+- `make web-check`: the dashboard's API types match `docs/openapi.yaml`, plus typecheck and lint.
 
 - `make test`: unit tests, no database needed.
 - `make test-integration` / `make test-race`: need `make db-up`. Each test creates and drops its own

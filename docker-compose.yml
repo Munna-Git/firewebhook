@@ -62,6 +62,19 @@ services:
     restart: unless-stopped
     stop_grace_period: 40s   # longer than SHUTDOWN_TIMEOUT so graceful shutdown can finish
 
+  # The dashboard: http://localhost:3001
+  web:
+    profiles: ["app"]
+    build:
+      context: ./web
+    environment:
+      API_URL: http://api:8080
+    ports:
+      - "3001:3001"
+    depends_on:
+      - api
+    restart: unless-stopped
+
   # Chaos receiver for experiments: register endpoints such as
   # http://receiver:9000/flaky/3 (from inside compose) or
   # http://localhost:9000/flaky/3 (when the API and worker run on your machine).

@@ -10,7 +10,8 @@ test that proves it.
 ```mermaid
 flowchart LR
     client["Client backend"] -- "POST /v1/events<br/>API key + Idempotency-Key" --> api
-    dash["Dashboard user"] -- "session token" --> api
+    user["Dashboard user<br/>(browser)"] -- "httpOnly session cookie" --> web["Dashboard (web/)<br/>Next.js server"]
+    web -- "bearer token, added server-side" --> api
     subgraph FireWebhook
         api["API (cmd/api)<br/>Gin, stateless"]
         db[("PostgreSQL<br/>events, deliveries,<br/>attempts, endpoints")]
@@ -26,6 +27,10 @@ flowchart LR
     prom -.-> w1
 ```
 
+- **Dashboard** (`web/`): a Next.js app for managing endpoints and keys and following
+  deliveries. Its server keeps the session token in an httpOnly cookie and proxies API calls,
+  so browser JavaScript never handles the token (ADR-0009). Its API client is generated from
+  `docs/openapi.yaml`.
 - **API** (`cmd/api`): authentication, validation, idempotent ingestion and fan-out, and the
   management and history endpoints. It is stateless, so you can run as many copies as you
   like.

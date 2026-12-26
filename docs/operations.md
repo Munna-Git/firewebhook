@@ -6,6 +6,7 @@ How to run, watch and troubleshoot FireWebhook.
 
 | Process | Port | Purpose | Expose publicly? |
 |---|---|---|---|
+| `web` | 3001 | Dashboard (Next.js); calls the API at `API_URL` | Yes, behind TLS |
 | `api` | 8080 (`HTTP_ADDR`) | Public REST API, `/healthz`, `/readyz` | Yes, behind TLS |
 | `api` | 9101 (`API_METRICS_ADDR`) | Prometheus `/metrics`, `/healthz` | **No** |
 | `worker` | 9102 (`WORKER_METRICS_ADDR`) | Prometheus `/metrics`, `/healthz` | **No** |
@@ -14,6 +15,16 @@ Run as many API and worker instances as you like. They coordinate only through P
 
 - `/healthz` checks that the process is alive.
 - `/readyz` (API only) also checks the database. Use it as the load balancer's health check.
+
+## Dashboard settings
+
+Set these on the `web` process (see `web/.env.example`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `API_URL` | `http://localhost:8080` | Where the Next.js server reaches the API. Browsers never use it. |
+| `FORWARD_CLIENT_IP` | `false` | Pass the browser's IP to the API's per-IP login limit. Only behind a proxy that overwrites `X-Forwarded-For`; then also list the dashboard server in the API's `TRUSTED_PROXIES`. |
+| `COOKIE_SECURE` | auto | Force the Secure flag on the session cookie. Normally it is set automatically when served over HTTPS. |
 
 ## Local monitoring stack
 
