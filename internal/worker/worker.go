@@ -19,6 +19,7 @@ import (
 
 	"github.com/Munna-Git/firewebhook/internal/app"
 	"github.com/Munna-Git/firewebhook/internal/domain"
+	"github.com/Munna-Git/firewebhook/internal/obs"
 	"github.com/Munna-Git/firewebhook/internal/security"
 	"github.com/Munna-Git/firewebhook/internal/sender"
 	"github.com/Munna-Git/firewebhook/internal/store/postgres"
@@ -41,6 +42,21 @@ type Options struct {
 
 	// Policy overrides the retry schedule (tests use millisecond schedules).
 	Policy *domain.RetryPolicy
+
+	// RetentionInterval is how often to delete data older than each project's
+	// retention period. Zero disables the retention job in this worker.
+	RetentionInterval time.Duration
+
+	// Metrics records what the worker does; nil records nothing.
+	Metrics *obs.WorkerMetrics
+}
+
+// retentionBatch is how many events one retention transaction deletes.
+const retentionBatch = 500
+
+// purger deletes expired data (implemented by postgres.RetentionStore).
+type purger interface {
+	PurgeBatch(ctx context.Context, limit int) (int, error)
 }
 
 // Worker is one delivery worker process. Run as many as you like: they
@@ -50,6 +66,9 @@ type Worker struct {
 	log             *slog.Logger
 	queue           app.DeliveryQueue
 	processor       *app.Processor
+	purger          purger
+	metrics         *obs.WorkerMetrics
+	retention       time.Duration
 	concurrency     int
 	pollInterval    time.Duration
 	lease           time.Duration
@@ -64,6 +83,8 @@ func New(o Options) (*Worker, error) {
 		return nil, errors.New("worker: concurrency must be at least 1")
 	case o.PollInterval <= 0 || o.Lease <= 0 || o.ReaperInterval <= 0 || o.ShutdownTimeout <= 0:
 		return nil, errors.New("worker: poll interval, lease, reaper interval and shutdown timeout must be positive")
+	case o.RetentionInterval < 0:
+		return nil, errors.New("worker: retention interval must not be negative")
 	}
 	box, err := security.NewSecretBox(o.SecretsKey)
 	if err != nil {
@@ -85,6 +106,9 @@ func New(o Options) (*Worker, error) {
 		log:             o.Logger.With(slog.String("worker_id", id)),
 		queue:           deliveries,
 		processor:       app.NewProcessor(id, deliveries, endpoints, box, snd, policy),
+		purger:          postgres.NewRetentionStore(o.Pool),
+		metrics:         o.Metrics,
+		retention:       o.RetentionInterval,
 		concurrency:     o.Concurrency,
 		pollInterval:    o.PollInterval,
 		lease:           o.Lease,
@@ -127,12 +151,19 @@ func (w *Worker) Run(ctx context.Context) error {
 	)
 
 	var inFlight sync.WaitGroup
-	var reaper sync.WaitGroup
-	reaper.Add(1)
+	var background sync.WaitGroup // the reaper and the retention job
+	background.Add(1)
 	go func() {
-		defer reaper.Done()
+		defer background.Done()
 		w.reapLoop(ctx, workCtx)
 	}()
+	if w.retention > 0 {
+		background.Add(1)
+		go func() {
+			defer background.Done()
+			w.retentionLoop(ctx, workCtx)
+		}()
+	}
 
 	w.claimLoop(ctx, workCtx, &inFlight)
 
@@ -152,7 +183,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		case <-time.After(5 * time.Second):
 		}
 	}
-	reaper.Wait()
+	background.Wait()
 
 	if forced {
 		return errors.New("worker: shutdown timed out with deliveries still in flight")
@@ -188,6 +219,7 @@ func (w *Worker) claimLoop(ctx, workCtx context.Context, inFlight *sync.WaitGrou
 		cancel()
 		if err != nil {
 			failures++
+			w.metrics.ClaimError()
 			w.log.Error("claiming deliveries failed", slog.Any("error", err), slog.Int("consecutive_failures", failures))
 			sleep(ctx, backoff(failures))
 			continue
@@ -197,8 +229,10 @@ func (w *Worker) claimLoop(ctx, workCtx context.Context, inFlight *sync.WaitGrou
 		for _, d := range claimed {
 			slots <- struct{}{} // never blocks: only this goroutine adds tokens, and we checked free
 			inFlight.Add(1)
+			w.metrics.InFlight(1)
 			go func(d domain.ClaimedDelivery) {
 				defer func() {
+					w.metrics.InFlight(-1)
 					<-slots
 					inFlight.Done()
 					select {
@@ -226,17 +260,24 @@ func (w *Worker) handle(ctx context.Context, d domain.ClaimedDelivery) {
 	)
 	defer func() {
 		if r := recover(); r != nil {
+			w.metrics.Processed(obs.OutcomeAbandoned)
 			log.Error("panic while processing delivery; its lease will expire and it will be retried", slog.Any("panic", r))
 		}
 	}()
 
 	out, err := w.processor.Process(ctx, d)
+	if err == nil && out.Attempted {
+		w.metrics.AttemptFinished(out.Status == domain.DeliverySucceeded, out.Duration)
+	}
 	switch {
 	case err != nil:
+		w.metrics.Processed(obs.OutcomeAbandoned)
 		log.Error("delivery not completed; it stays in flight until its lease expires", slog.Any("error", err))
 	case !out.Applied:
+		w.metrics.Processed(obs.OutcomeLeaseLost)
 		log.Warn("delivery result discarded: the lease was lost to another worker", slog.String("status", string(out.Status)))
 	default:
+		w.metrics.Processed(outcomeLabel(out.Status))
 		log.Info("delivery processed",
 			slog.String("status", string(out.Status)),
 			slog.Int("http_status", out.HTTPStatus),
@@ -270,9 +311,62 @@ func (w *Worker) reapOnce(ctx context.Context) {
 		w.log.Error("reaping expired deliveries failed", slog.Any("error", err))
 		return
 	}
+	w.metrics.Reaped(res.Requeued, res.DeadLettered)
 	if res.Requeued > 0 || res.DeadLettered > 0 {
 		w.log.Warn("recovered deliveries abandoned by a stopped worker",
 			slog.Int("requeued", res.Requeued), slog.Int("dead_lettered", res.DeadLettered))
+	}
+}
+
+// retentionLoop deletes expired data now and then every RetentionInterval.
+// Every worker may run it; SKIP LOCKED in the purge keeps them from blocking
+// one another.
+func (w *Worker) retentionLoop(ctx, workCtx context.Context) {
+	w.purgeExpired(ctx, workCtx)
+	t := time.NewTicker(w.retention)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			w.purgeExpired(ctx, workCtx)
+		}
+	}
+}
+
+// purgeExpired deletes expired events batch by batch until none are left or
+// shutdown begins (a half-finished purge is fine: the next run continues it).
+func (w *Worker) purgeExpired(ctx, workCtx context.Context) {
+	total := 0
+	for ctx.Err() == nil {
+		batchCtx, cancel := context.WithTimeout(workCtx, 30*time.Second)
+		n, err := w.purger.PurgeBatch(batchCtx, retentionBatch)
+		cancel()
+		if err != nil {
+			w.metrics.RetentionRun(total, true)
+			w.log.Error("retention job failed", slog.Any("error", err), slog.Int("deleted_before_failure", total))
+			return
+		}
+		total += n
+		if n < retentionBatch {
+			break
+		}
+	}
+	w.metrics.RetentionRun(total, false)
+	if total > 0 {
+		w.log.Info("retention job deleted expired events", slog.Int("events_deleted", total))
+	}
+}
+
+func outcomeLabel(s domain.DeliveryStatus) string {
+	switch s {
+	case domain.DeliverySucceeded:
+		return obs.OutcomeSucceeded
+	case domain.DeliveryPending:
+		return obs.OutcomeRetry
+	default:
+		return obs.OutcomeDead
 	}
 }
 

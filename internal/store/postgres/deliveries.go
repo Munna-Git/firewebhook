@@ -297,3 +297,26 @@ func (s *DeliveryStore) ReapExpired(ctx context.Context) (app.ReapResult, error)
 	}
 	return res, nil
 }
+
+// QueueStats reads the queue's current state for monitoring. Only pending and
+// in-flight rows are touched, and both are covered by partial indexes, so this
+// stays cheap however many finished deliveries the table holds.
+func (s *DeliveryStore) QueueStats(ctx context.Context) (domain.QueueStats, error) {
+	var (
+		st         domain.QueueStats
+		oldestSecs float64
+	)
+	err := s.db.QueryRow(ctx,
+		`SELECT count(*) FILTER (WHERE status = 'pending'),
+		        count(*) FILTER (WHERE status = 'pending' AND next_attempt_at <= now()),
+		        count(*) FILTER (WHERE status = 'in_flight'),
+		        COALESCE(EXTRACT(EPOCH FROM now() - min(next_attempt_at)
+		                 FILTER (WHERE status = 'pending' AND next_attempt_at <= now())), 0)::float8
+		 FROM deliveries
+		 WHERE status IN ('pending', 'in_flight')`).Scan(&st.Pending, &st.Due, &st.InFlight, &oldestSecs)
+	if err != nil {
+		return st, fmt.Errorf("queue stats: %w", err)
+	}
+	st.OldestDueAge = time.Duration(oldestSecs * float64(time.Second))
+	return st, nil
+}

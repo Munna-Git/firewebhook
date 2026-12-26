@@ -88,6 +88,18 @@ jobs:
           $M down -all
           $M up
 
+  monitoring:
+    name: Prometheus config and alert tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check rules
+        run: docker run --rm -v "$PWD/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 check rules alerts.yml
+      - name: Test alert rules
+        run: docker run --rm -v "$PWD/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 test rules alerts_test.yml
+      - name: Dashboard JSON parses
+        run: python3 -c "import json; json.load(open('deploy/grafana/dashboards/firewebhook.json'))"
+
   docker:
     name: Docker images build
     runs-on: ubuntu-latest

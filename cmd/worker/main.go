@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/Munna-Git/firewebhook/internal/config"
 	"github.com/Munna-Git/firewebhook/internal/obs"
@@ -52,6 +53,21 @@ func run() error {
 		logger.Warn("ALLOW_LOCAL_DESTINATIONS is on: SSRF protection is disabled (development only)")
 	}
 
+	reg := obs.NewRegistry()
+	workerMetrics := obs.NewWorkerMetrics(reg)
+	reg.MustRegister(obs.NewQueueCollector(postgres.NewDeliveryStore(pool).QueueStats))
+	if cfg.WorkerMetricsAddr != "" {
+		metricsSrv, err := obs.StartMetricsServer(cfg.WorkerMetricsAddr, reg, logger)
+		if err != nil {
+			return fmt.Errorf("metrics server on %s: %w", cfg.WorkerMetricsAddr, err)
+		}
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = metricsSrv.Stop(ctx)
+		}()
+	}
+
 	w, err := worker.New(worker.Options{
 		Logger:                 logger,
 		Pool:                   pool,
@@ -62,6 +78,8 @@ func run() error {
 		Lease:                  cfg.LeaseDuration,
 		ReaperInterval:         cfg.ReaperInterval,
 		ShutdownTimeout:        cfg.ShutdownTimeout,
+		RetentionInterval:      cfg.RetentionInterval,
+		Metrics:                workerMetrics,
 	})
 	if err != nil {
 		return err

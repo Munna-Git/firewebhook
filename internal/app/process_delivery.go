@@ -53,6 +53,9 @@ type Outcome struct {
 	Attempt    int
 	HTTPStatus int // 0 if no response arrived
 	Duration   time.Duration
+	// Attempted is true when an attempt was recorded (a request was made, or
+	// could not be made for a reason that counts as a failed attempt).
+	Attempted bool
 	// Applied is false if the worker had lost its lease by the time the
 	// attempt finished (the result was recorded but the delivery was not changed).
 	Applied bool
@@ -140,7 +143,7 @@ func (p *Processor) Process(ctx context.Context, d domain.ClaimedDelivery) (*Out
 	}
 	return &Outcome{
 		DeliveryID: d.DeliveryID, Status: c.Status, Attempt: d.AttemptCount,
-		HTTPStatus: res.StatusCode, Duration: res.Duration, Applied: applied,
+		HTTPStatus: res.StatusCode, Duration: res.Duration, Applied: applied, Attempted: true,
 	}, nil
 }
 

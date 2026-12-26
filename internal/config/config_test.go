@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ func clearEnv(t *testing.T) {
 		"APP_ENV", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "HTTP_ADDR",
 		"SHUTDOWN_TIMEOUT", "JWT_SECRET", "SESSION_TTL", "SECRETS_ENCRYPTION_KEY", "ALLOW_LOCAL_DESTINATIONS",
 		"DB_MAX_CONNS", "RATE_LIMIT_RPS", "TRUSTED_PROXIES",
+		"API_METRICS_ADDR", "WORKER_METRICS_ADDR", "RETENTION_INTERVAL",
 		"WORKER_CONCURRENCY", "WORKER_POLL_INTERVAL",
 		"WORKER_LEASE_DURATION", "WORKER_REAPER_INTERVAL",
 	} {
@@ -195,5 +197,36 @@ func TestLoadDefaultsForNewSettings(t *testing.T) {
 	}
 	if c.RateLimitPerSecond != 50 || c.DBMaxConns != 20 || len(c.TrustedProxies) != 0 {
 		t.Errorf("unexpected defaults: %+v", c)
+	}
+}
+
+func TestMetricsAndRetentionSettings(t *testing.T) {
+	clearEnv(t) // sets every variable to "" ...
+	for _, k := range []string{"API_METRICS_ADDR", "WORKER_METRICS_ADDR"} {
+		_ = os.Unsetenv(k) // ... but for these, empty means "off", so unset them for the defaults
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.APIMetricsAddr != ":9101" || c.WorkerMetricsAddr != ":9102" || c.RetentionInterval != time.Hour {
+		t.Errorf("defaults: %+v", c)
+	}
+
+	t.Setenv("API_METRICS_ADDR", "")
+	t.Setenv("WORKER_METRICS_ADDR", "127.0.0.1:9999")
+	t.Setenv("RETENTION_INTERVAL", "0")
+	c, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.APIMetricsAddr != "" || c.WorkerMetricsAddr != "127.0.0.1:9999" || c.RetentionInterval != 0 {
+		t.Errorf("explicit values: %+v", c)
+	}
+
+	t.Setenv("RETENTION_INTERVAL", "-1h")
+	c, _ = Load()
+	if err := c.ValidateWorker(); err == nil || !strings.Contains(err.Error(), "RETENTION_INTERVAL") {
+		t.Errorf("negative retention interval accepted: %v", err)
 	}
 }

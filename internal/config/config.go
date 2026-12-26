@@ -27,6 +27,15 @@ type Config struct {
 	SessionTTL time.Duration // how long a dashboard session token lasts
 	SecretsKey []byte        // 32-byte AES-256 key for endpoint secrets
 
+	// APIMetricsAddr and WorkerMetricsAddr are where each process serves
+	// /metrics. They are separate from the public API port so metrics are not
+	// exposed to the internet by default. Empty disables the metrics server.
+	APIMetricsAddr    string
+	WorkerMetricsAddr string
+	// RetentionInterval is how often a worker deletes data older than each
+	// project's retention_days. Zero disables the retention job.
+	RetentionInterval time.Duration
+
 	// DBMaxConns caps the connection pool.
 	DBMaxConns int
 	// RateLimitPerSecond limits each project's API traffic; zero disables it.
@@ -75,6 +84,9 @@ func Load() (Config, error) {
 		SessionTTL:             l.duration("SESSION_TTL", 24*time.Hour),
 		AllowLocalDestinations: l.boolean("ALLOW_LOCAL_DESTINATIONS", false),
 		DBMaxConns:             l.integer("DB_MAX_CONNS", 20),
+		APIMetricsAddr:         l.optional("API_METRICS_ADDR", ":9101"),
+		WorkerMetricsAddr:      l.optional("WORKER_METRICS_ADDR", ":9102"),
+		RetentionInterval:      l.duration("RETENTION_INTERVAL", time.Hour),
 		RateLimitPerSecond:     l.float("RATE_LIMIT_RPS", 50),
 		TrustedProxies:         l.list("TRUSTED_PROXIES"),
 		WorkerConcurrency:      l.integer("WORKER_CONCURRENCY", 10),
@@ -130,6 +142,9 @@ func (c Config) ValidateWorker() error {
 	}
 	if c.LeaseDuration < MinLeaseDuration {
 		errs = append(errs, fmt.Errorf("WORKER_LEASE_DURATION: must be at least %s", MinLeaseDuration))
+	}
+	if c.RetentionInterval < 0 {
+		errs = append(errs, errors.New("RETENTION_INTERVAL: must not be negative (0 disables the retention job)"))
 	}
 	if c.ReaperInterval <= 0 || c.ReaperInterval >= c.LeaseDuration {
 		errs = append(errs, errors.New("WORKER_REAPER_INTERVAL: must be positive and shorter than the lease"))
@@ -192,6 +207,16 @@ func (l *loader) float(key string, def float64) float64 {
 		return def
 	}
 	return f
+}
+
+// optional is str for settings where an explicitly empty value means "off":
+// unset gives def, set-but-empty gives "".
+func (l *loader) optional(key, def string) string {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return def
+	}
+	return strings.TrimSpace(v)
 }
 
 // list reads a comma-separated variable, trimming blanks and empty items.

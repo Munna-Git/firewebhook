@@ -5,7 +5,8 @@ export
 .DEFAULT_GOAL := help
 .PHONY: help setup doctor fmt fmt-check vet lint test test-integration test-race check \
         build tidy run-api run-worker run-receiver db-up db-down db-reset db-psql \
-        migrate-up migrate-down migrate-new up-app down-app openapi-lint
+        migrate-up migrate-down migrate-new up-app down-app openapi-lint \
+        up-observability loadtest check-monitoring
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -50,6 +51,7 @@ build: ## Build the binaries into ./bin
 	go build -o bin/api ./cmd/api
 	go build -o bin/worker ./cmd/worker
 	go build -o bin/testreceiver ./cmd/testreceiver
+	go build -o bin/loadtest ./cmd/loadtest
 
 tidy: ## Sync go.mod and go.sum
 	go mod tidy
@@ -90,7 +92,17 @@ up-app: ## Build and run db + api + worker in containers
 	docker compose --profile app up --build -d
 
 down-app: ## Stop everything
-	docker compose --profile app down
+	docker compose --profile app --profile observability down
+
+up-observability: ## Run the app plus Prometheus (:9090) and Grafana (:3000) in containers
+	docker compose --profile app --profile observability up --build -d
+
+loadtest: ## Load test a running API + worker (e.g. make loadtest ARGS="-events 5000 -concurrency 50")
+	go run ./cmd/loadtest $(ARGS)
+
+check-monitoring: ## Validate the Prometheus config and run the alert rule tests (uses Docker)
+	docker run --rm -v "$(CURDIR)/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 check rules alerts.yml
+	docker run --rm -v "$(CURDIR)/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 test rules alerts_test.yml
 
 openapi-lint: ## Lint docs/openapi.yaml
 	docker run --rm -v "$(CURDIR)":/spec redocly/cli lint docs/openapi.yaml

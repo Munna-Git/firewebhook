@@ -16,11 +16,14 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
 # customers' HTTPS endpoints, and runs as a non-root user.
 FROM gcr.io/distroless/static-debian12:nonroot AS api
 COPY --from=build /out/api /api
-EXPOSE 8080
+# 8080: public API. 9101: Prometheus metrics (keep it internal).
+EXPOSE 8080 9101
 ENTRYPOINT ["/api"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS worker
 COPY --from=build /out/worker /worker
+# 9102: Prometheus metrics (keep it internal).
+EXPOSE 9102
 ENTRYPOINT ["/worker"]
 
 FROM gcr.io/distroless/static-debian12:nonroot AS testreceiver

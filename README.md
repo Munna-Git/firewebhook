@@ -14,6 +14,9 @@ Reliable, signed, at-least-once webhook delivery. Go, PostgreSQL, Next.js.
 - Crash recovery: a reaper returns deliveries from dead workers to the queue
 - SSRF protection at registration and again at connect time (defeats DNS rebinding)
 - Graceful shutdown, rate limiting, audit log, and a chaos receiver for failure testing
+- Prometheus metrics on internal ports, a Grafana dashboard and tested alert rules
+- A per-project data-retention job that never deletes an event with deliveries in progress
+- A load-test tool with measured results, including a `kill -9` crash test (`docs/benchmarks.md`)
 
 ## Guarantees and non-goals
 
@@ -70,6 +73,39 @@ curl -s "$API/v1/deliveries" -H "Authorization: Bearer $KEY"
 Receiver paths: `/ok`, `/status/{code}`, `/flaky/{n}`, `/slow/{ms}`, `/hang`,
 `/retry-after/{secs}`, `/redirect`. To check signatures, start it with
 `go run ./cmd/testreceiver -secret whsec_...` using the endpoint's secret.
+
+## Monitoring
+
+```bash
+make up-observability   # everything in containers, plus Prometheus (:9090) and Grafana (:3000)
+```
+
+Open http://localhost:3000 for the FireWebhook dashboard. Metrics are served on internal ports
+(API `:9101`, worker `:9102`), never on the public API port. See `docs/operations.md` for the
+metrics, alerts and runbook.
+
+## Load test
+
+With the API and a worker running (`.env`: `ALLOW_LOCAL_DESTINATIONS=true`, `RATE_LIMIT_RPS=0`):
+
+```bash
+make loadtest ARGS="-events 2000 -concurrency 50"
+```
+
+It reports ingest and end-to-end delivery throughput and p50/p95/p99 latency. Measured results
+are in `docs/benchmarks.md`.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| `docs/design.md` | Goals, non-goals and the original design |
+| `docs/architecture.md` | Components, delivery state machine, guarantees, failure modes mapped to tests |
+| `docs/adr/` | Architecture decision records (why Postgres as the queue, leases, at-least-once, ...) |
+| `docs/openapi.yaml` | The API contract |
+| `docs/threat-model.md` | STRIDE threat model and known gaps |
+| `docs/operations.md` | Ports, metrics, alerts and what to do, retention, tuning |
+| `docs/benchmarks.md` | Load and crash test results |
 
 ## Tests
 
