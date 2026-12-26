@@ -67,3 +67,77 @@ type SecretSealer interface {
 type URLValidator interface {
 	Validate(ctx context.Context, rawURL string) error
 }
+
+// ---- events and deliveries ----
+
+// EventRepo is what the event service needs from storage.
+type EventRepo interface {
+	// Ingest stores ev and creates its deliveries in one transaction. When an
+	// event with the same (project, idempotency key) already exists, nothing is
+	// written and the existing event is returned. onlyEndpointID, if set,
+	// restricts fan-out to that one endpoint (used by test events).
+	Ingest(ctx context.Context, ev *domain.Event, onlyEndpointID string) (*domain.IngestOutcome, error)
+	Get(ctx context.Context, projectID, id string) (*domain.Event, error)
+	List(ctx context.Context, projectID string, f domain.EventFilter, afterID string, limit int) ([]domain.Event, error)
+	// Replay creates new deliveries for every active endpoint that matches the
+	// event today, and returns how many.
+	Replay(ctx context.Context, projectID, eventID string) (int, error)
+}
+
+// DeliveryRepo is what the delivery service needs from storage.
+type DeliveryRepo interface {
+	List(ctx context.Context, projectID string, f domain.DeliveryFilter, afterID string, limit int) ([]domain.Delivery, error)
+	Get(ctx context.Context, projectID, id string) (*domain.Delivery, error)
+	Attempts(ctx context.Context, deliveryID string) ([]domain.Attempt, error)
+	Replay(ctx context.Context, projectID, id string) (*domain.Delivery, error)
+}
+
+// ---- the worker side ----
+
+// DeliveryQueue is the worker's view of the delivery table.
+type DeliveryQueue interface {
+	// Claim leases up to limit due deliveries to workerID for lease.
+	Claim(ctx context.Context, workerID string, lease time.Duration, limit int) ([]domain.ClaimedDelivery, error)
+	// Complete records the outcome. applied is false when the worker no longer
+	// held the delivery (its lease expired and someone else took over); the
+	// attempt is still recorded because it really happened.
+	Complete(ctx context.Context, c domain.Completion) (applied bool, err error)
+	// ReapExpired returns deliveries whose lease expired (the worker died) to
+	// the queue, or to dead if they have used all their attempts.
+	ReapExpired(ctx context.Context) (ReapResult, error)
+}
+
+// ReapResult counts what a reaper pass did.
+type ReapResult struct {
+	Requeued     int
+	DeadLettered int
+}
+
+// SecretSource returns an endpoint's currently valid signing secrets.
+type SecretSource interface {
+	ActiveSecrets(ctx context.Context, endpointID string) ([]domain.EndpointSecret, error)
+}
+
+// SendRequest is one outgoing webhook request.
+type SendRequest struct {
+	URL     string
+	Headers map[string]string
+	Body    []byte
+	Timeout time.Duration
+}
+
+// SendResult is what happened to a SendRequest. Exactly one of these holds:
+// StatusCode > 0 (a response arrived), Error != "" (it did not), or Canceled.
+type SendResult struct {
+	StatusCode  int
+	BodySnippet string // first 4 KB of the response body
+	Duration    time.Duration
+	Error       string        // transport-level problem, safe to show to the user
+	RetryAfter  time.Duration // from a 429 or 503 response; zero if absent
+	Canceled    bool          // the caller's context ended; no verdict about the receiver
+}
+
+// Sender performs the HTTP request.
+type Sender interface {
+	Send(ctx context.Context, req SendRequest) SendResult
+}

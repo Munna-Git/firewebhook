@@ -1,13 +1,16 @@
-# Keep GO_VERSION at or above the `go` line in go.mod.
-ARG GO_VERSION=1.24
+# Gin 1.13 needs Go 1.26 or newer. GOTOOLCHAIN=auto lets the build download a
+# newer toolchain if your go.mod asks for one (it is "local" in this image).
+ARG GO_VERSION=1.26
 
 FROM golang:${GO_VERSION}-alpine AS build
+ENV GOTOOLCHAIN=auto
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api \
- && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/testreceiver ./cmd/testreceiver
 
 # distroless/static ships CA certificates, which the worker needs to call
 # customers' HTTPS endpoints, and runs as a non-root user.
@@ -19,3 +22,8 @@ ENTRYPOINT ["/api"]
 FROM gcr.io/distroless/static-debian12:nonroot AS worker
 COPY --from=build /out/worker /worker
 ENTRYPOINT ["/worker"]
+
+FROM gcr.io/distroless/static-debian12:nonroot AS testreceiver
+COPY --from=build /out/testreceiver /testreceiver
+EXPOSE 9000
+ENTRYPOINT ["/testreceiver"]

@@ -44,7 +44,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, int32(cfg.DBMaxConns)) //nolint:gosec // validated small positive int
 	if err != nil {
 		return err
 	}
@@ -57,6 +57,8 @@ func run() error {
 		SessionTTL:             cfg.SessionTTL,
 		SecretsKey:             cfg.SecretsKey,
 		AllowLocalDestinations: cfg.AllowLocalDestinations,
+		RateLimitPerSecond:     cfg.RateLimitPerSecond,
+		TrustedProxies:         cfg.TrustedProxies,
 	})
 	if err != nil {
 		return err

@@ -10,10 +10,14 @@ import (
 )
 
 // NewPool opens a connection pool and verifies the database is reachable.
-func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+// maxConns of zero or less keeps pgx's default.
+func NewPool(ctx context.Context, databaseURL string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
+	}
+	if maxConns > 0 {
+		cfg.MaxConns = maxConns
 	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

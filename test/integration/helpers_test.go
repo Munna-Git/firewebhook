@@ -58,6 +58,11 @@ func withLocalDestinations() serverOption {
 	return func(o *server.Options) { o.AllowLocalDestinations = true }
 }
 
+// withRateLimit sets the per-project limit (requests per second).
+func withRateLimit(rps float64) serverOption {
+	return func(o *server.Options) { o.RateLimitPerSecond = rps }
+}
+
 func newServer(t *testing.T, opts ...serverOption) *testServer {
 	t.Helper()
 	pool := testutil.NewDB(t)
@@ -83,6 +88,7 @@ func newServer(t *testing.T, opts ...serverOption) *testServer {
 type response struct {
 	Status int
 	Body   map[string]any
+	Raw    []byte // the body exactly as sent
 	Header http.Header
 }
 
@@ -110,7 +116,7 @@ func (s *testServer) doWith(method, path string, body any, token string, headers
 		reader = bytes.NewReader(raw)
 	}
 
-	req := httptest.NewRequest(method, path, reader)
+	req := httptest.NewRequestWithContext(context.Background(), method, path, reader)
 	if reader != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -124,7 +130,7 @@ func (s *testServer) doWith(method, path string, body any, token string, headers
 	w := httptest.NewRecorder()
 	s.handler.ServeHTTP(w, req)
 
-	resp := response{Status: w.Code, Header: w.Header()}
+	resp := response{Status: w.Code, Header: w.Header(), Raw: w.Body.Bytes()}
 	if w.Body.Len() > 0 {
 		if err := json.Unmarshal(w.Body.Bytes(), &resp.Body); err != nil {
 			s.t.Fatalf("%s %s: response is not a JSON object: %v\n%s", method, path, err, w.Body.String())
@@ -177,6 +183,59 @@ func (s *testServer) newProject(email string) project {
 	token, userID := s.signup(email)
 	id := s.createProject(token, "project of "+email)
 	return project{Session: token, UserID: userID, ID: id, Key: s.newAPIKey(token, id)}
+}
+
+// createEndpoint registers an endpoint and returns its ID and signing secret.
+func (s *testServer) createEndpoint(key, url string, eventTypes ...string) (id, secret string) {
+	s.t.Helper()
+	r := s.do("POST", "/v1/endpoints", map[string]any{"url": url, "event_types": eventTypes}, key)
+	if r.Status != http.StatusCreated {
+		s.t.Fatalf("create endpoint %s: %d %v", url, r.Status, r.Body)
+	}
+	return r.Body["id"].(string), r.Body["secret"].(map[string]any)["secret"].(string)
+}
+
+// sendEvent submits an event and returns the response.
+func (s *testServer) sendEvent(key, idempotencyKey, eventType string, payload any) response {
+	s.t.Helper()
+	return s.doWith("POST", "/v1/events", map[string]any{"event_type": eventType, "payload": payload}, key,
+		map[string]string{"Idempotency-Key": idempotencyKey})
+}
+
+// setSettings changes a project's delivery settings.
+func (s *testServer) setSettings(p project, settings map[string]any) {
+	s.t.Helper()
+	r := s.do("PATCH", "/v1/projects/"+p.ID, map[string]any{"settings": settings}, p.Session)
+	if r.Status != http.StatusOK {
+		s.t.Fatalf("update settings: %d %v", r.Status, r.Body)
+	}
+}
+
+// deliveriesOf lists an event's deliveries.
+func (s *testServer) deliveriesOf(key, eventID string) []map[string]any {
+	s.t.Helper()
+	r := s.do("GET", "/v1/deliveries?event_id="+eventID, nil, key)
+	if r.Status != http.StatusOK {
+		s.t.Fatalf("list deliveries: %d %v", r.Status, r.Body)
+	}
+	var out []map[string]any
+	for _, d := range r.Body["data"].([]any) {
+		out = append(out, d.(map[string]any))
+	}
+	return out
+}
+
+// waitFor polls cond until it is true, failing the test after timeout.
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out after %s waiting for %s", timeout, what)
 }
 
 func errorCode(r response) string {

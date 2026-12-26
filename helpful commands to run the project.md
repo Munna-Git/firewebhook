@@ -33,4 +33,9 @@ EOF
 source ~/.bashrc
 
 
+# For addding the batch changes to main
+Remove-Item "$env:TEMP\fw-batch" -Recurse -Force -ErrorAction SilentlyContinue
 
+Expand-Archive "$HOME\Downloads\firewebhook-batch3.zip" -DestinationPath "$env:TEMP\fw-batch" -Force
+
+Copy-Item "$env:TEMP\fw-batch\firewebhook\*" -Destination "." -Recurse -Force

@@ -13,6 +13,7 @@ func clearEnv(t *testing.T) {
 	for _, k := range []string{
 		"APP_ENV", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "HTTP_ADDR",
 		"SHUTDOWN_TIMEOUT", "JWT_SECRET", "SESSION_TTL", "SECRETS_ENCRYPTION_KEY", "ALLOW_LOCAL_DESTINATIONS",
+		"DB_MAX_CONNS", "RATE_LIMIT_RPS", "TRUSTED_PROXIES",
 		"WORKER_CONCURRENCY", "WORKER_POLL_INTERVAL",
 		"WORKER_LEASE_DURATION", "WORKER_REAPER_INTERVAL",
 	} {
@@ -72,6 +73,7 @@ func TestValidateAPI(t *testing.T) {
 		SessionTTL:      time.Hour,
 		HTTPAddr:        ":8080",
 		ShutdownTimeout: time.Second,
+		DBMaxConns:      20,
 	}
 	if err := good.ValidateAPI(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
@@ -109,6 +111,7 @@ func TestValidateWorker(t *testing.T) {
 		WorkerPollInterval: time.Second,
 		LeaseDuration:      60 * time.Second,
 		ReaperInterval:     15 * time.Second,
+		DBMaxConns:         20,
 	}
 	if err := good.ValidateWorker(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
@@ -144,6 +147,7 @@ func TestWorkerDoesNotNeedJWTSecret(t *testing.T) {
 		WorkerPollInterval: time.Second,
 		LeaseDuration:      MinLeaseDuration,
 		ReaperInterval:     time.Second,
+		DBMaxConns:         5,
 	}
 	if err := c.ValidateWorker(); err != nil {
 		t.Fatalf("worker should not require JWT_SECRET: %v", err)
@@ -161,5 +165,35 @@ func TestLoadParsesBool(t *testing.T) {
 	t.Setenv("ALLOW_LOCAL_DESTINATIONS", "maybe")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ALLOW_LOCAL_DESTINATIONS") {
 		t.Errorf("want a parse error, got %v", err)
+	}
+}
+
+func TestLoadNewSettings(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("RATE_LIMIT_RPS", "12.5")
+	t.Setenv("TRUSTED_PROXIES", " 10.0.0.0/8, ,172.16.0.1 ")
+	t.Setenv("DB_MAX_CONNS", "7")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimitPerSecond != 12.5 || c.DBMaxConns != 7 || len(c.TrustedProxies) != 2 || c.TrustedProxies[0] != "10.0.0.0/8" || c.TrustedProxies[1] != "172.16.0.1" {
+		t.Errorf("unexpected config: %+v", c)
+	}
+
+	t.Setenv("RATE_LIMIT_RPS", "-1")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "RATE_LIMIT_RPS") {
+		t.Errorf("negative rate accepted: %v", err)
+	}
+}
+
+func TestLoadDefaultsForNewSettings(t *testing.T) {
+	clearEnv(t)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RateLimitPerSecond != 50 || c.DBMaxConns != 20 || len(c.TrustedProxies) != 0 {
+		t.Errorf("unexpected defaults: %+v", c)
 	}
 }

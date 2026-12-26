@@ -5,7 +5,8 @@
 #   make setup MODULE=github.com/<you>/firewebhook     (first time)
 #   make setup                                          (afterwards)
 #
-# It (1) creates .env with generated secrets, (2) initialises go.mod,
+# It (1) creates .env with generated secrets (and adds settings introduced by
+# later batches), (2) initialises go.mod,
 # (3) rewrites the placeholder import path in new files to your module path,
 # and (4) runs `go mod tidy`.
 set -eu
@@ -21,6 +22,28 @@ if [ ! -f .env ]; then
   cp .env.example .env
   say "created .env from .env.example"
 fi
+
+# Windows editors may save .env with CRLF line endings; make would then pass a
+# hidden carriage return into every value. Normalise to LF.
+if grep -q "$(printf '\r')" .env 2>/dev/null; then
+  tr -d '\r' < .env > .env.tmp && mv .env.tmp .env
+  say "converted .env to LF line endings"
+fi
+
+# Settings added in later batches: append any key that .env.example has and
+# .env lacks, with its example value. Existing values are never changed.
+added=""
+while IFS= read -r line || [ -n "$line" ]; do
+  line=$(printf '%s' "$line" | tr -d '\r')
+  case "$line" in ''|'#'*) continue ;; esac
+  key=${line%%=*}
+  [ "$key" = "$line" ] && continue
+  if ! grep -Eq "^${key}=" .env; then
+    printf '%s\n' "$line" >> .env
+    added="$added $key"
+  fi
+done < .env.example
+[ -n "$added" ] && say "added new settings to .env:$added"
 
 set_if_empty() {
   key="$1"; val="$2"

@@ -49,6 +49,35 @@ func requireSession(v SessionVerifier) gin.HandlerFunc {
 	}
 }
 
+// requireAPIKey accepts only an API key. Event ingestion uses it: sending
+// events is something a backend does, not a dashboard user.
+func requireAPIKey(keys *app.APIKeys) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token, ok := bearerToken(c)
+		if !ok || !security.LooksLikeAPIKey(token) {
+			unauthorized(c, "An API key is required (Authorization: Bearer fwk_...).")
+			return
+		}
+		if !authenticateKey(c, keys, token) {
+			return
+		}
+		c.Next()
+	}
+}
+
+// authenticateKey resolves an API key and stores the project and actor. On
+// failure it writes the 401 and returns false.
+func authenticateKey(c *gin.Context, keys *app.APIKeys, token string) bool {
+	key, err := keys.Authenticate(c.Request.Context(), token)
+	if err != nil {
+		unauthorized(c, "Invalid or revoked API key.")
+		return false
+	}
+	c.Set(projectIDKey, key.ProjectID)
+	c.Set(actorKey, "api_key:"+key.ID)
+	return true
+}
+
 // requireProject accepts either credential and resolves the project the
 // request acts on:
 //
@@ -66,14 +95,9 @@ func requireProject(v SessionVerifier, keys *app.APIKeys, projects *app.Projects
 		}
 
 		if security.LooksLikeAPIKey(token) {
-			key, err := keys.Authenticate(c.Request.Context(), token)
-			if err != nil {
-				unauthorized(c, "Invalid or revoked API key.")
-				return
+			if authenticateKey(c, keys, token) {
+				c.Next()
 			}
-			c.Set(projectIDKey, key.ProjectID)
-			c.Set(actorKey, "api_key:"+key.ID)
-			c.Next()
 			return
 		}
 

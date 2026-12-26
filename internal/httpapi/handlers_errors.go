@@ -26,6 +26,12 @@ func (a *api) fail(c *gin.Context, err error) {
 		writeError(c, http.StatusNotFound, "not_found", "The resource does not exist.")
 	case errors.Is(err, domain.ErrEmailTaken):
 		writeError(c, http.StatusConflict, "email_taken", "An account with this email already exists.")
+	case errors.Is(err, domain.ErrIdempotencyConflict):
+		writeError(c, http.StatusConflict, "idempotency_key_conflict", "This Idempotency-Key was already used with a different request body.")
+	case errors.Is(err, domain.ErrNotReplayable):
+		writeError(c, http.StatusConflict, "delivery_not_replayable", "Only succeeded or dead deliveries can be replayed; this one is still pending or in flight.")
+	case errors.Is(err, domain.ErrEndpointDisabled):
+		writeError(c, http.StatusConflict, "endpoint_disabled", "The endpoint is disabled or deleted.")
 	case errors.Is(err, domain.ErrInvalidCredentials):
 		writeError(c, http.StatusUnauthorized, "invalid_credentials", "Invalid email or password.")
 	default:
