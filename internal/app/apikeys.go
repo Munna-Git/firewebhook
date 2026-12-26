@@ -61,15 +61,14 @@ func (s *APIKeys) Revoke(ctx context.Context, ownerID, projectID, keyID string) 
 	return s.keys.Revoke(ctx, projectID, keyID)
 }
 
-// Authenticate resolves a raw API key to its project ID. It returns
-// domain.ErrNotFound for unknown or revoked keys. The HTTP middleware that
-// calls this arrives with the endpoints batch.
-func (s *APIKeys) Authenticate(ctx context.Context, raw string) (string, error) {
+// Authenticate resolves a raw API key to the stored key (and so its project).
+// It returns domain.ErrNotFound for unknown or revoked keys.
+func (s *APIKeys) Authenticate(ctx context.Context, raw string) (*domain.APIKey, error) {
 	k, err := s.keys.FindActiveByHash(ctx, security.HashAPIKey(raw))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	// Best effort: a failed usage stamp must not fail the request.
 	_ = s.keys.TouchLastUsed(ctx, k.ID)
-	return k.ProjectID, nil
+	return k, nil
 }

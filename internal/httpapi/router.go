@@ -23,28 +23,30 @@ type SessionVerifier interface {
 
 // Deps is everything the router needs. Build it in internal/server.
 type Deps struct {
-	Logger   *slog.Logger
-	Ready    ReadinessFunc
-	Prod     bool
-	Sessions SessionVerifier
-	Auth     *app.Auth
-	Projects *app.Projects
-	APIKeys  *app.APIKeys
+	Logger    *slog.Logger
+	Ready     ReadinessFunc
+	Prod      bool
+	Sessions  SessionVerifier
+	Auth      *app.Auth
+	Projects  *app.Projects
+	APIKeys   *app.APIKeys
+	Endpoints *app.Endpoints
 }
 
 // api groups the handlers and their dependencies.
 type api struct {
-	log      *slog.Logger
-	auth     *app.Auth
-	projects *app.Projects
-	apiKeys  *app.APIKeys
+	log       *slog.Logger
+	auth      *app.Auth
+	projects  *app.Projects
+	apiKeys   *app.APIKeys
+	endpoints *app.Endpoints
 }
 
 // NewRouter builds the HTTP router.
 func NewRouter(d Deps) *gin.Engine {
-	if d.Prod {
-		gin.SetMode(gin.ReleaseMode)
-	}
+	// Release mode silences Gin's debug banner and route table. Our own
+	// structured access log is what we use to see requests.
+	gin.SetMode(gin.ReleaseMode)
 
 	r := gin.New()
 	r.Use(requestID(), accessLog(d.Logger), recoverPanics(d.Logger))
@@ -67,7 +69,7 @@ func NewRouter(d Deps) *gin.Engine {
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	})
 
-	a := &api{log: d.Logger, auth: d.Auth, projects: d.Projects, apiKeys: d.APIKeys}
+	a := &api{log: d.Logger, auth: d.Auth, projects: d.Projects, apiKeys: d.APIKeys, endpoints: d.Endpoints}
 
 	v1 := r.Group("/v1")
 	v1.POST("/auth/signup", a.signup)
@@ -85,6 +87,16 @@ func NewRouter(d Deps) *gin.Engine {
 	session.GET("/projects/:project_id/api-keys", a.listAPIKeys)
 	session.POST("/projects/:project_id/api-keys", a.createAPIKey)
 	session.DELETE("/projects/:project_id/api-keys/:api_key_id", a.revokeAPIKey)
+
+	// Project routes: an API key, or a session token plus X-Project-ID.
+	project := v1.Group("", requireProject(d.Sessions, d.APIKeys, d.Projects))
+	project.GET("/endpoints", a.listEndpoints)
+	project.POST("/endpoints", a.createEndpoint)
+	project.GET("/endpoints/:endpoint_id", a.getEndpoint)
+	project.PATCH("/endpoints/:endpoint_id", a.updateEndpoint)
+	project.DELETE("/endpoints/:endpoint_id", a.deleteEndpoint)
+	project.GET("/endpoints/:endpoint_id/secret", a.getEndpointSecrets)
+	project.POST("/endpoints/:endpoint_id/rotate-secret", a.rotateEndpointSecret)
 
 	return r
 }

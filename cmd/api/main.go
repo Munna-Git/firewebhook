@@ -50,15 +50,24 @@ func run() error {
 	}
 	defer pool.Close()
 
+	handler, err := server.NewHandler(server.Options{
+		Logger:                 logger,
+		Pool:                   pool,
+		JWTSecret:              cfg.JWTSecret,
+		SessionTTL:             cfg.SessionTTL,
+		SecretsKey:             cfg.SecretsKey,
+		AllowLocalDestinations: cfg.AllowLocalDestinations,
+	})
+	if err != nil {
+		return err
+	}
+	if cfg.AllowLocalDestinations {
+		logger.Warn("ALLOW_LOCAL_DESTINATIONS is on: SSRF protection is disabled (development only)")
+	}
+
 	srv := &http.Server{
-		Addr: cfg.HTTPAddr,
-		Handler: server.NewHandler(server.Options{
-			Logger:     logger,
-			Pool:       pool,
-			JWTSecret:  cfg.JWTSecret,
-			SessionTTL: cfg.SessionTTL,
-			Prod:       cfg.IsProd(),
-		}),
+		Addr:              cfg.HTTPAddr,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

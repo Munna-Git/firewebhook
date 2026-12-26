@@ -27,6 +27,10 @@ type Config struct {
 	SessionTTL time.Duration // how long a dashboard session token lasts
 	SecretsKey []byte        // 32-byte AES-256 key for endpoint secrets
 
+	// AllowLocalDestinations lets endpoints use http and private addresses
+	// (localhost, 10.x ...). Development only: it disables SSRF protection.
+	AllowLocalDestinations bool
+
 	WorkerConcurrency  int
 	WorkerPollInterval time.Duration
 	LeaseDuration      time.Duration
@@ -53,18 +57,19 @@ func Load() (Config, error) {
 	}
 
 	c := Config{
-		Env:                env,
-		LogLevel:           strings.ToLower(l.str("LOG_LEVEL", "info")),
-		LogFormat:          strings.ToLower(l.str("LOG_FORMAT", defaultFormat)),
-		DatabaseURL:        l.str("DATABASE_URL", ""),
-		HTTPAddr:           l.str("HTTP_ADDR", ":8080"),
-		ShutdownTimeout:    l.duration("SHUTDOWN_TIMEOUT", 30*time.Second),
-		JWTSecret:          l.str("JWT_SECRET", ""),
-		SessionTTL:         l.duration("SESSION_TTL", 24*time.Hour),
-		WorkerConcurrency:  l.integer("WORKER_CONCURRENCY", 10),
-		WorkerPollInterval: l.duration("WORKER_POLL_INTERVAL", time.Second),
-		LeaseDuration:      l.duration("WORKER_LEASE_DURATION", 60*time.Second),
-		ReaperInterval:     l.duration("WORKER_REAPER_INTERVAL", 15*time.Second),
+		Env:                    env,
+		LogLevel:               strings.ToLower(l.str("LOG_LEVEL", "info")),
+		LogFormat:              strings.ToLower(l.str("LOG_FORMAT", defaultFormat)),
+		DatabaseURL:            l.str("DATABASE_URL", ""),
+		HTTPAddr:               l.str("HTTP_ADDR", ":8080"),
+		ShutdownTimeout:        l.duration("SHUTDOWN_TIMEOUT", 30*time.Second),
+		JWTSecret:              l.str("JWT_SECRET", ""),
+		SessionTTL:             l.duration("SESSION_TTL", 24*time.Hour),
+		AllowLocalDestinations: l.boolean("ALLOW_LOCAL_DESTINATIONS", false),
+		WorkerConcurrency:      l.integer("WORKER_CONCURRENCY", 10),
+		WorkerPollInterval:     l.duration("WORKER_POLL_INTERVAL", time.Second),
+		LeaseDuration:          l.duration("WORKER_LEASE_DURATION", 60*time.Second),
+		ReaperInterval:         l.duration("WORKER_REAPER_INTERVAL", 15*time.Second),
 	}
 
 	if raw := l.str("SECRETS_ENCRYPTION_KEY", ""); raw != "" {
@@ -132,6 +137,9 @@ func (c Config) validateShared() []error {
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("SHUTDOWN_TIMEOUT: must be positive"))
 	}
+	if c.AllowLocalDestinations && c.IsProd() {
+		errs = append(errs, errors.New("ALLOW_LOCAL_DESTINATIONS: must be false when APP_ENV=prod (it disables SSRF protection)"))
+	}
 	return errs
 }
 
@@ -157,6 +165,19 @@ func (l *loader) integer(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+func (l *loader) boolean(key string, def bool) bool {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		l.errs = append(l.errs, fmt.Errorf("%s: %q is not true or false", key, v))
+		return def
+	}
+	return b
 }
 
 func (l *loader) duration(key string, def time.Duration) time.Duration {

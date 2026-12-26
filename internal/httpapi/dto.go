@@ -95,3 +95,38 @@ func (s *settingsPatchDTO) toApp() *app.SettingsPatch {
 		RetentionDays:  s.RetentionDays,
 	}
 }
+
+type endpointDTO struct {
+	ID                  string    `json:"id"`
+	URL                 string    `json:"url"`
+	Description         string    `json:"description"`
+	EventTypes          []string  `json:"event_types"`
+	Status              string    `json:"status"`
+	ConsecutiveFailures int       `json:"consecutive_failures"`
+	DisabledReason      *string   `json:"disabled_reason"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
+}
+
+func toEndpointDTO(e domain.Endpoint) endpointDTO {
+	return endpointDTO{
+		ID: e.ID, URL: e.URL, Description: e.Description, EventTypes: e.EventTypes,
+		Status: string(e.Status), ConsecutiveFailures: e.ConsecutiveFailures, DisabledReason: e.DisabledReason,
+		CreatedAt: e.CreatedAt.UTC(), UpdatedAt: e.UpdatedAt.UTC(),
+	}
+}
+
+type secretDTO struct {
+	Secret    string     `json:"secret"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt *time.Time `json:"expires_at"`
+}
+
+func toSecretDTO(s app.Secret) secretDTO {
+	return secretDTO{Secret: s.Value, CreatedAt: s.CreatedAt.UTC(), ExpiresAt: utc(s.ExpiresAt)}
+}
+
+type endpointWithSecretDTO struct {
+	endpointDTO
+	Secret secretDTO `json:"secret"`
+}

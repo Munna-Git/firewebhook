@@ -426,6 +426,8 @@ paths:
                       $ref: '#/components/schemas/Endpoint'
                   next_cursor:
                     $ref: '#/components/schemas/NextCursor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -535,7 +537,10 @@ paths:
       tags: [Endpoints]
       operationId: deleteEndpoint
       summary: Delete an endpoint
-      description: Pending deliveries to this endpoint are cancelled. Historical attempts are kept until retention cleanup.
+      description: |
+        The endpoint stops receiving events. Its pending deliveries are moved to
+        `dead` with the error `endpoint deleted`; a delivery already in flight is
+        allowed to finish. Delivery history stays readable until retention cleanup.
       security:
         - ApiKeyAuth: []
         - SessionAuth: []
@@ -1020,8 +1025,9 @@ components:
       required: false
       description: |
         Required when authenticating with a session token, ignored with an API
-        key (the key already identifies the project). A project the caller
-        does not own returns `404`.
+        key (the key already identifies the project). A session token without
+        this header is rejected with `400 project_required`, and a project the
+        caller does not own returns `404`.
       schema:
         type: string
         examples: [prj_01HZX3K9Q2W8N4V7B6M5T1R0YD]

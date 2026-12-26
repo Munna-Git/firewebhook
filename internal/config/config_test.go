@@ -12,7 +12,7 @@ func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
 		"APP_ENV", "LOG_LEVEL", "LOG_FORMAT", "DATABASE_URL", "HTTP_ADDR",
-		"SHUTDOWN_TIMEOUT", "JWT_SECRET", "SESSION_TTL", "SECRETS_ENCRYPTION_KEY",
+		"SHUTDOWN_TIMEOUT", "JWT_SECRET", "SESSION_TTL", "SECRETS_ENCRYPTION_KEY", "ALLOW_LOCAL_DESTINATIONS",
 		"WORKER_CONCURRENCY", "WORKER_POLL_INTERVAL",
 		"WORKER_LEASE_DURATION", "WORKER_REAPER_INTERVAL",
 	} {
@@ -84,6 +84,7 @@ func TestValidateAPI(t *testing.T) {
 	}{
 		{"no database", func(c *Config) { c.DatabaseURL = "" }, "DATABASE_URL"},
 		{"short jwt secret", func(c *Config) { c.JWTSecret = "short" }, "JWT_SECRET"},
+		{"local destinations in prod", func(c *Config) { c.Env = "prod"; c.AllowLocalDestinations = true }, "ALLOW_LOCAL_DESTINATIONS"},
 		{"zero session ttl", func(c *Config) { c.SessionTTL = 0 }, "SESSION_TTL"},
 		{"short encryption key", func(c *Config) { c.SecretsKey = make([]byte, 16) }, "SECRETS_ENCRYPTION_KEY"},
 	}
@@ -146,5 +147,19 @@ func TestWorkerDoesNotNeedJWTSecret(t *testing.T) {
 	}
 	if err := c.ValidateWorker(); err != nil {
 		t.Fatalf("worker should not require JWT_SECRET: %v", err)
+	}
+}
+
+func TestLoadParsesBool(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("ALLOW_LOCAL_DESTINATIONS", "true")
+	c, err := Load()
+	if err != nil || !c.AllowLocalDestinations {
+		t.Fatalf("want AllowLocalDestinations=true, got %+v, %v", c, err)
+	}
+
+	t.Setenv("ALLOW_LOCAL_DESTINATIONS", "maybe")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ALLOW_LOCAL_DESTINATIONS") {
+		t.Errorf("want a parse error, got %v", err)
 	}
 }
