@@ -16,7 +16,8 @@ automated test that proves the control works.
 
 ## Trust boundaries
 
-1. Internet → API (untrusted clients, API keys, session tokens)
+1. Internet → API (untrusted clients, API keys, session tokens), and internet → dashboard
+   (browsers with a session cookie; the dashboard server calls the API)
 2. Worker → internet (untrusted customer endpoints, which may be malicious)
 3. API and worker → PostgreSQL (trusted, private network)
 4. Operators → metrics ports (internal only, ADR-0008)
@@ -43,6 +44,9 @@ automated test that proves the control works.
 | Denial of service | A receiver that hangs or streams forever | Per-request timeout (1-30 s), response body read capped at 4 KB plus 64 KB drained | `TestTimeoutIsAFailedAttempt`, `TestSendSnippetIsBoundedAndStorable` |
 | Denial of service | A delivery that crashes workers forever ("poison") | The attempt counts at claim time, so it goes dead after max attempts even if every try crashed the worker | `TestCrashOnTheLastAttemptEndsDead` |
 | Denial of service | Unbounded data growth | Per-project retention job, in batches | `TestRetentionDeletesOnlyExpiredFinishedEvents` |
+| Spoofing | Stealing the dashboard session through XSS | The token lives in an httpOnly cookie; the browser only talks to the dashboard's own proxy, which refuses the login endpoints (ADR-0009) | e2e `wrong passwords and cross-site requests are refused` |
+| Tampering | Cross-site request forgery against the dashboard | SameSite=Strict cookie, plus the proxy rejects non-GET requests whose Origin is not the dashboard | e2e `wrong passwords and cross-site requests are refused` |
+| Spoofing | Faking X-Forwarded-For through the dashboard to dodge login limits | The client IP is forwarded only with `FORWARD_CLIENT_IP=true`, behind a proxy that overwrites the header | Code review (`web/src/lib/session.ts`) |
 | Elevation of privilege | Using an API key for account-level actions | Project and API-key management accept only session tokens | `TestProjectAuthModes` |
 | Elevation of privilege | Using `X-Project-ID` to escape an API key's project | With an API key the header is ignored; with a session the project must belong to the user | `TestProjectAuthModes` |
 

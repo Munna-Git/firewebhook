@@ -14,3 +14,4 @@ record that supersedes the old one.
 | [0006](0006-idempotency-key-semantics.md) | Idempotency keys: 200 for a repeat, 409 for a conflicting reuse | Accepted |
 | [0007](0007-ssrf-defense-at-dial-time.md) | SSRF is checked at registration and again at connect time | Accepted |
 | [0008](0008-metrics-on-an-internal-port.md) | Metrics are served on an internal port, not the public API | Accepted |
+| [0009](0009-dashboard-session-through-a-server-side-proxy.md) | The dashboard keeps the session token server-side (httpOnly cookie and proxy) | Accepted |

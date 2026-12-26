@@ -6,7 +6,8 @@ export
 .PHONY: help setup doctor fmt fmt-check vet lint test test-integration test-race check \
         build tidy run-api run-worker run-receiver db-up db-down db-reset db-psql \
         migrate-up migrate-down migrate-new up-app down-app openapi-lint \
-        up-observability loadtest check-monitoring
+        up-observability loadtest check-monitoring \
+        web-install web-dev web-check web-build e2e
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -103,6 +104,21 @@ loadtest: ## Load test a running API + worker (e.g. make loadtest ARGS="-events 
 check-monitoring: ## Validate the Prometheus config and run the alert rule tests (uses Docker)
 	docker run --rm -v "$(CURDIR)/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 check rules alerts.yml
 	docker run --rm -v "$(CURDIR)/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 test rules alerts_test.yml
+
+web-install: ## Install the dashboard's dependencies (Node 20.9+)
+	cd web && npm ci
+
+web-dev: ## Run the dashboard on http://localhost:3001 (needs make run-api)
+	cd web && npm run dev
+
+web-check: ## Dashboard checks: API types up to date, typecheck, lint
+	cd web && npm run check:api && npm run typecheck && npm run lint
+
+web-build: ## Production build of the dashboard
+	cd web && npm run build
+
+e2e: ## End-to-end tests: real API + worker + dashboard in a browser (needs make db-up)
+	bash scripts/e2e.sh
 
 openapi-lint: ## Lint docs/openapi.yaml
 	docker run --rm -v "$(CURDIR)":/spec redocly/cli lint docs/openapi.yaml

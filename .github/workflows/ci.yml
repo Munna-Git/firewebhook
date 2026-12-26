@@ -88,6 +88,68 @@ jobs:
           $M down -all
           $M up
 
+  web:
+    name: Dashboard (API types, typecheck, lint, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: API types match docs/openapi.yaml
+        run: npm run check:api
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run build
+
+  e2e:
+    name: End-to-end (browser against the real API and worker)
+    runs-on: ubuntu-latest
+    needs: [backend, web]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: firewebhook
+          POSTGRES_PASSWORD: firewebhook
+          POSTGRES_DB: firewebhook
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U firewebhook -d firewebhook"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: bash scripts/e2e.sh
+      - name: Upload Playwright report and logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            web/playwright-report
+            web/test-results
+
   monitoring:
     name: Prometheus config and alert tests
     runs-on: ubuntu-latest
@@ -108,3 +170,4 @@ jobs:
       - run: docker build --target api -t firewebhook-api .
       - run: docker build --target worker -t firewebhook-worker .
       - run: docker build --target testreceiver -t firewebhook-testreceiver .
+      - run: docker build -t firewebhook-web ./web
