@@ -1,0 +1,45 @@
+# Caddy: HTTPS with automatic Let's Encrypt certificates, in front of the API
+# and the dashboard. SITE_ADDRESS is a domain pointing at this server, or a
+# free sslip.io name such as 203-0-113-10.sslip.io.
+{
+	email {$ACME_EMAIL}
+}
+
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# The public API (what your applications call) and its probes.
+	@api path /v1/* /healthz /readyz
+	handle @api {
+		reverse_proxy {$API_UPSTREAM:api:8080} {
+			# While a deploy restarts the container, hold requests (up to 15 s)
+			# instead of failing them. Only connection failures are retried, so
+			# a request is never sent twice.
+			lb_try_duration 15s
+			lb_try_interval 250ms
+		}
+	}
+
+	# Demo receiver: https://<site>/receiver/ok, /receiver/flaky/3 ...
+	handle_path /receiver/* {
+		reverse_proxy {$RECEIVER_UPSTREAM:receiver:9000}
+	}
+
+	# Everything else is the dashboard.
+	handle {
+		reverse_proxy {$WEB_UPSTREAM:web:3001} {
+			lb_try_duration 15s
+			lb_try_interval 250ms
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

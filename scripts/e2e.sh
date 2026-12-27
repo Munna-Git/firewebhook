@@ -26,7 +26,7 @@ psql_run() { # db, then SQL on stdin
 
 say "fresh database $DB_NAME"
 printf 'DROP DATABASE IF EXISTS %s WITH (FORCE);\nCREATE DATABASE %s;\n' "$DB_NAME" "$DB_NAME" | psql_run postgres
-for f in $(ls migrations/*.up.sql | sort); do psql_run "$DB_NAME" < "$f"; done
+for f in migrations/*.up.sql; do psql_run "$DB_NAME" < "$f"; done # globs expand in sorted order
 
 say "building API, worker and test receiver"
 EXE=""; [ "$(go env GOOS)" = "windows" ] && EXE=".exe"
@@ -44,8 +44,8 @@ trap cleanup EXIT
 export DATABASE_URL="$DB_URL" APP_ENV=dev LOG_LEVEL=warn HTTP_ADDR=":$API_PORT" \
   JWT_SECRET="e2e-jwt-secret-0123456789abcdef0123456789" \
   SECRETS_ENCRYPTION_KEY="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" \
-  ALLOW_LOCAL_DESTINATIONS=true API_METRICS_ADDR= WORKER_METRICS_ADDR= \
-  WORKER_POLL_INTERVAL=200ms RATE_LIMIT_RPS=0 TRUSTED_PROXIES=
+  ALLOW_LOCAL_DESTINATIONS=true API_METRICS_ADDR='' WORKER_METRICS_ADDR='' \
+  WORKER_POLL_INTERVAL=200ms RATE_LIMIT_RPS=0 TRUSTED_PROXIES=''
 
 mkdir -p web/test-results
 "bin/e2e/testreceiver$EXE" -addr ":$RCV_PORT" > web/test-results/receiver.log 2>&1 & PIDS+=($!)

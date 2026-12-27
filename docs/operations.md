@@ -1,6 +1,8 @@
 # Operations
 
-How to run, watch and troubleshoot FireWebhook.
+How to run, watch and troubleshoot FireWebhook. To set up production, see
+`docs/deployment.md`; its "Day-to-day operations" section covers logs, rollbacks, backups and
+restores on the server.
 
 ## Processes and ports
 

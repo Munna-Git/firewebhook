@@ -1,0 +1,154 @@
+# Production stack for one Linux server. Images come from the registry (built
+# by .github/workflows/deploy.yml); settings come from .env.prod next to this
+# file. Run every command as:
+#
+#   docker compose --env-file .env.prod -f compose.prod.yml <command>
+#
+# Only Caddy is reachable from outside (ports 80 and 443). Everything else
+# talks over the private "internal" network, whose fixed subnet is what the API
+# and dashboard trust for X-Forwarded-For.
+name: firewebhook
+
+x-app: &app
+  restart: unless-stopped
+  networks: [internal]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  caddy:
+    <<: *app
+    image: caddy:2.11.9-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env.prod}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env.prod}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+      - web
+
+  db:
+    <<: *app
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: firewebhook
+      POSTGRES_DB: firewebhook
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U firewebhook -d firewebhook"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: applies pending migrations. deploy.sh runs it before starting
+  # new application containers.
+  migrate:
+    image: ${IMAGE_REGISTRY:?set IMAGE_REGISTRY in .env.prod}/firewebhook-migrate:${IMAGE_TAG:-latest}
+    profiles: ["tools"]
+    networks: [internal]
+    command: ["-database", "postgres://firewebhook:${POSTGRES_PASSWORD}@db:5432/firewebhook?sslmode=disable", "up"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    image: ${IMAGE_REGISTRY}/firewebhook-api:${IMAGE_TAG:-latest}
+    environment: &app-env
+      APP_ENV: prod
+      DATABASE_URL: postgres://firewebhook:${POSTGRES_PASSWORD}@db:5432/firewebhook?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env.prod}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?set SECRETS_ENCRYPTION_KEY in .env.prod}
+      # Caddy and the dashboard reach the API from this subnet; only they can
+      # set X-Forwarded-For, so the API sees real client IPs.
+      TRUSTED_PROXIES: 172.30.0.0/24
+      RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-50}
+      DB_MAX_CONNS: "10"
+    healthcheck:
+      test: ["CMD", "/api", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    image: ${IMAGE_REGISTRY}/firewebhook-worker:${IMAGE_TAG:-latest}
+    environment:
+      <<: *app-env
+    stop_grace_period: 40s # longer than SHUTDOWN_TIMEOUT (30s): in-flight deliveries finish
+    healthcheck:
+      test: ["CMD", "/worker", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    image: ${IMAGE_REGISTRY}/firewebhook-web:${IMAGE_TAG:-latest}
+    environment:
+      API_URL: http://api:8080
+      # Caddy overwrites X-Forwarded-For, so forwarding it is safe here.
+      FORWARD_CLIENT_IP: "true"
+      COOKIE_SECURE: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3001/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    depends_on:
+      - api
+
+  # Public chaos receiver for demos: register https://<site>/receiver/flaky/2
+  # and watch the retries. Remove this service if you do not want it.
+  receiver:
+    <<: *app
+    image: ${IMAGE_REGISTRY}/firewebhook-testreceiver:${IMAGE_TAG:-latest}
+
+  # Daily pg_dump into ./backups, keeping 14 days. See docs/deployment.md.
+  backup:
+    <<: *app
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: firewebhook
+      PGDATABASE: firewebhook
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_DIR: /backups
+      KEEP_DAYS: "14"
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

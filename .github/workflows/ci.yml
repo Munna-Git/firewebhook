@@ -150,6 +150,24 @@ jobs:
             web/playwright-report
             web/test-results
 
+  deployment:
+    name: Deployment config (compose, Caddy, scripts)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: compose.prod.yml is valid
+        run: |
+          cp deploy/.env.prod.example /tmp/env.prod
+          sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/; s/^JWT_SECRET=.*/JWT_SECRET=ci/; s/^SECRETS_ENCRYPTION_KEY=.*/SECRETS_ENCRYPTION_KEY=ci/' /tmp/env.prod
+          docker compose --env-file /tmp/env.prod -f deploy/compose.prod.yml --profile tools config --quiet
+      - name: Caddyfile is valid
+        run: >-
+          docker run --rm -e SITE_ADDRESS=example.com -e ACME_EMAIL=ci@example.com
+          -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine
+          caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Shell scripts pass shellcheck
+        run: shellcheck deploy/*.sh scripts/*.sh
+
   monitoring:
     name: Prometheus config and alert tests
     runs-on: ubuntu-latest
