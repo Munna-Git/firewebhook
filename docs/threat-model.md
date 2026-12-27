@@ -50,6 +50,15 @@ automated test that proves the control works.
 | Elevation of privilege | Using an API key for account-level actions | Project and API-key management accept only session tokens | `TestProjectAuthModes` |
 | Elevation of privilege | Using `X-Project-ID` to escape an API key's project | With an API key the header is ignored; with a session the project must belong to the user | `TestProjectAuthModes` |
 
+## Deployment controls
+
+See `docs/deployment.md`. Only ports 22, 80 and 443 are open; PostgreSQL and the metrics ports
+live on a private Docker network. Caddy terminates TLS (Let's Encrypt), sends HSTS and replaces
+client-supplied `X-Forwarded-For`, so the API's per-IP limits see real addresses. That was
+verified end to end: a faked header never reached the API, while the real client address did.
+Deploys authenticate to the registry with a short-lived token passed over SSH stdin, and the
+server's SSH host key is pinned in `DEPLOY_KNOWN_HOSTS`.
+
 ## Known gaps
 
 - **Slow receivers**: one slow endpoint can occupy many worker slots and delay other tenants.
@@ -62,3 +71,5 @@ automated test that proves the control works.
   setting. A shared limiter (Redis or Postgres) would fix this.
 - **Webhook payloads are stored in plaintext** in PostgreSQL. Disk or volume encryption is the
   deployment's job.
+- **Single server**: no redundancy, and backups live on the same disk until copied off it
+  (ADR-0010).

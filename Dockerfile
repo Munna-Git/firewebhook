@@ -30,3 +30,10 @@ FROM gcr.io/distroless/static-debian12:nonroot AS testreceiver
 COPY --from=build /out/testreceiver /testreceiver
 EXPOSE 9000
 ENTRYPOINT ["/testreceiver"]
+
+# Database migrations, baked into an image so a server needs nothing but
+# Docker to apply them: docker compose run --rm migrate
+FROM migrate/migrate:v4.18.1 AS migrate
+COPY migrations /migrations
+ENTRYPOINT ["migrate", "-path=/migrations"]
+CMD ["up"]

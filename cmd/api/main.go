@@ -19,6 +19,13 @@ import (
 )
 
 func main() {
+	// "api healthcheck": used by the container health check (distroless has no curl).
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		if !obs.Healthcheck(obs.LocalURL(os.Getenv("HTTP_ADDR"), ":8080", "/readyz"), 3*time.Second) {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "api:", err)
 		os.Exit(1)

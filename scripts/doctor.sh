@@ -22,7 +22,7 @@ if [ -f go.mod ]; then
 else
   bad "go.mod missing -> make setup MODULE=github.com/<you>/firewebhook"
 fi
-[ -f go.sum ] && ok "go.sum" || warn "go.sum missing -> make setup (needed for Docker builds)"
+if [ -f go.sum ]; then ok "go.sum"; else warn "go.sum missing -> make setup (needed for Docker builds)"; fi
 
 if [ -f .env ]; then
   ok ".env"
@@ -33,7 +33,7 @@ else
   bad ".env missing -> make setup"
 fi
 
-ls migrations/*.up.sql >/dev/null 2>&1 && ok "migrations present" || bad "no migrations in migrations/"
+if ls migrations/*.up.sql >/dev/null 2>&1; then ok "migrations present"; else bad "no migrations in migrations/"; fi
 
 echo "Database"
 if docker compose exec -T db pg_isready >/dev/null 2>&1; then

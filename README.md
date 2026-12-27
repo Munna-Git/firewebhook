@@ -2,7 +2,9 @@
 
 Reliable, signed, at-least-once webhook delivery. Go, PostgreSQL, Next.js.
 
-> Work in progress. See `docs/design.md` for the design and `docs/openapi.yaml` for the API contract.
+**Live demo:** _add your `SITE_URL` here after the first deploy_ (see `docs/deployment.md`).
+
+See `docs/design.md` for the design and `docs/openapi.yaml` for the API contract.
 
 ## What works today
 
@@ -19,6 +21,8 @@ Reliable, signed, at-least-once webhook delivery. Go, PostgreSQL, Next.js.
 - A load-test tool with measured results, including a `kill -9` crash test (`docs/benchmarks.md`)
 - A Next.js dashboard: delivery log, live attempt timeline, replay, endpoints, secrets, API keys
 - End-to-end browser tests (Playwright) against the real API and worker
+- Production deployment: one server, Caddy with automatic HTTPS, CI-built images, deploys and
+  rollbacks from GitHub Actions, daily backups
 
 ## Guarantees and non-goals
 
@@ -121,6 +125,7 @@ are in `docs/benchmarks.md`.
 | `docs/threat-model.md` | STRIDE threat model and known gaps |
 | `docs/operations.md` | Ports, metrics, alerts and what to do, retention, tuning |
 | `docs/benchmarks.md` | Load and crash test results |
+| `docs/deployment.md` | Going live: server, HTTPS, GitHub Actions deploys, rollback, backups |
 
 ## Tests
 

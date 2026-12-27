@@ -1,0 +1,150 @@
+name: Deploy
+
+# Builds the images and deploys them to the server after CI passes on main.
+# Run it by hand ("Run workflow") to rebuild main, or to redeploy an earlier
+# build by giving its commit SHA (a rollback). Setup: docs/deployment.md.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Redeploy an existing build: its full commit SHA. Leave empty to build and deploy main."
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  # The commit CI tested (workflow_run), or the commit the run was started on.
+  SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  images:
+    name: Build and push ${{ matrix.name }}
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+      || (github.event_name == 'workflow_dispatch' && inputs.image_tag == '')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: api, context: ., target: api }
+          - { name: worker, context: ., target: worker }
+          - { name: migrate, context: ., target: migrate }
+          - { name: testreceiver, context: ., target: testreceiver }
+          - { name: web, context: ./web, target: run }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+      - name: Registry path (lowercase)
+        id: registry
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: echo "path=ghcr.io/${OWNER,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          push: true
+          tags: |
+            ${{ steps.registry.outputs.path }}/firewebhook-${{ matrix.name }}:${{ env.SOURCE_SHA }}
+            ${{ steps.registry.outputs.path }}/firewebhook-${{ matrix.name }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: Deploy to the server
+    needs: images
+    # Runs after a successful build, or on its own when redeploying a given tag.
+    # Skipped until the DEPLOY_HOST repository variable is set.
+    if: >-
+      always() && vars.DEPLOY_HOST != '' && (
+        needs.images.result == 'success' ||
+        (needs.images.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.image_tag != '')
+      )
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: ${{ inputs.image_tag || github.event.workflow_run.head_sha || github.sha }}
+      HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'ubuntu' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/firewebhook' }}
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::DEPLOY_KNOWN_HOSTS is not set; trusting the server's SSH key on first use."
+            ssh-keyscan -H "$HOST" > ~/.ssh/known_hosts
+          fi
+          cat > ~/.ssh/config <<CONFIG
+          Host server
+            HostName $HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          CONFIG
+
+      - name: Copy deployment files
+        run: scp deploy/compose.prod.yml deploy/Caddyfile deploy/deploy.sh deploy/backup.sh "server:$DEPLOY_PATH/"
+
+      - name: Deploy ${{ env.TAG }}
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          # A tag typed into "Run workflow" must look like an image tag before
+          # it goes anywhere near a remote command.
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::invalid image tag: $TAG"
+            exit 1
+          fi
+          # Values are expanded here on the runner (on purpose) and quoted with %q.
+          # The token travels over stdin, never on a command line, and is removed
+          # from the server again after the deploy.
+          # shellcheck disable=SC2029
+          printf '%s' "$REGISTRY_TOKEN" | ssh server "docker login ghcr.io -u $(printf %q "$ACTOR") --password-stdin"
+          # shellcheck disable=SC2029
+          if ssh server "cd $(printf %q "$DEPLOY_PATH") && bash deploy.sh $(printf %q "$TAG")"; then status=0; else status=$?; fi
+          ssh server "docker logout ghcr.io" || true
+          exit "$status"
+
+      - name: Check the live site
+        if: env.SITE_URL != ''
+        run: curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "$SITE_URL/readyz"

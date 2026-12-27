@@ -33,6 +33,8 @@ EOF
 source ~/.bashrc
 
 
+
+# Includes all the tools paths
 ## 1. Remove old PATH lines I had you add, so they don't pile up
 sed -i '/Program Files\/Go\/bin/d; /Docker\/resources\/bin/d; /Strawberry\/perl\/bin/d' ~/.bashrc
 
@@ -58,5 +60,5 @@ Copy-Item "$env:TEMP\fw-batch\firewebhook\*" -Destination "." -Recurse -Force
 
 
 Remove-Item -Recurse -Force "$env:TEMP\fw-batch" -ErrorAction SilentlyContinue
-Expand-Archive -Force "$HOME\Downloads\firewebhook-batch5.zip" "$env:TEMP\fw-batch"
+Expand-Archive -Force "$HOME\Downloads\firewebhook-batch6.zip" "$env:TEMP\fw-batch"
 Copy-Item -Recurse -Force "$env:TEMP\fw-batch\firewebhook\*" .

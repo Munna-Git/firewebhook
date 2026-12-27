@@ -7,7 +7,7 @@ export
         build tidy run-api run-worker run-receiver db-up db-down db-reset db-psql \
         migrate-up migrate-down migrate-new up-app down-app openapi-lint \
         up-observability loadtest check-monitoring \
-        web-install web-dev web-check web-build e2e
+        web-install web-dev web-check web-build e2e check-deploy
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -119,6 +119,12 @@ web-build: ## Production build of the dashboard
 
 e2e: ## End-to-end tests: real API + worker + dashboard in a browser (needs make db-up)
 	bash scripts/e2e.sh
+
+check-deploy: ## Validate deploy/compose.prod.yml, the Caddyfile and scripts (uses Docker; same as CI)
+	sed 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=x/; s/^JWT_SECRET=.*/JWT_SECRET=x/; s/^SECRETS_ENCRYPTION_KEY=.*/SECRETS_ENCRYPTION_KEY=x/' deploy/.env.prod.example > .env.check-deploy
+	docker compose --env-file .env.check-deploy -f deploy/compose.prod.yml --profile tools config --quiet; status=$$?; rm -f .env.check-deploy; exit $$status
+	docker run --rm -e SITE_ADDRESS=example.com -e ACME_EMAIL=ci@example.com -v "$(CURDIR)/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.11.9-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+	docker run --rm -v "$(CURDIR):/mnt" -w /mnt koalaman/shellcheck:stable deploy/*.sh scripts/*.sh
 
 openapi-lint: ## Lint docs/openapi.yaml
 	docker run --rm -v "$(CURDIR)":/spec redocly/cli lint docs/openapi.yaml

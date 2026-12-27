@@ -5,6 +5,12 @@ coverage.out
 
 # Local config and secrets: never commit these
 .env
+.env.prod
+deploy/.env.prod
+.env.check-deploy
+
+# Deploy and e2e leftovers
+backups/
 
 # Frontend
 web/node_modules/

@@ -15,3 +15,4 @@ record that supersedes the old one.
 | [0007](0007-ssrf-defense-at-dial-time.md) | SSRF is checked at registration and again at connect time | Accepted |
 | [0008](0008-metrics-on-an-internal-port.md) | Metrics are served on an internal port, not the public API | Accepted |
 | [0009](0009-dashboard-session-through-a-server-side-proxy.md) | The dashboard keeps the session token server-side (httpOnly cookie and proxy) | Accepted |
+| [0010](0010-single-server-compose-deployment.md) | Deploy to one server with Docker Compose and Caddy | Accepted |

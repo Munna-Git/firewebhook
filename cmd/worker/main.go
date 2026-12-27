@@ -17,6 +17,18 @@ import (
 )
 
 func main() {
+	// "worker healthcheck": asks the worker's metrics server (WORKER_METRICS_ADDR)
+	// whether the process is up. Used by the container health check.
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		addr, set := os.LookupEnv("WORKER_METRICS_ADDR")
+		if !set {
+			addr = ":9102"
+		}
+		if addr == "" || !obs.Healthcheck(obs.LocalURL(addr, ":9102", "/healthz"), 3*time.Second) {
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "worker:", err)
 		os.Exit(1)
