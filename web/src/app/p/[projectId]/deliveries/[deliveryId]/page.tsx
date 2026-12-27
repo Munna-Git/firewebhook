@@ -4,12 +4,13 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { describeError, projectApi, type Event } from "@/lib/api/client";
-import { dateTime, relativeTime } from "@/lib/format";
+import { dateTime, relativeTime, shortId } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
 import { isActive, useEndpointUrls } from "@/components/delivery-table";
 import { AttemptTrace } from "@/components/attempt-trace";
 import { StatusMark } from "@/components/status";
-import { Button, Loading, Mono, Notice, PageHeader, Section } from "@/components/ui";
+import { RotateCw } from "lucide-react";
+import { Button, Card, CodeBlock, Crumbs, Fact, Facts, Loading, Mono, Notice, PageHeader, Section } from "@/components/ui";
 
 export default function DeliveryPage() {
   const { projectId, deliveryId } = useParams<{ projectId: string; deliveryId: string }>();
@@ -59,6 +60,7 @@ export default function DeliveryPage() {
     <>
       <PageHeader
         title={event?.event_type ?? "Delivery"}
+        eyebrow={<Crumbs items={[{ href: `/p/${projectId}/deliveries`, label: "Deliveries" }, { label: <Mono>{shortId(d.id)}</Mono> }]} />}
         description={
           <>
             To <Mono className="text-ink">{urls[d.endpoint_id] ?? d.endpoint_id}</Mono>
@@ -66,13 +68,14 @@ export default function DeliveryPage() {
         }
         actions={
           <Button variant="primary" onClick={replay} busy={replaying} disabled={!canReplay} title={canReplay ? undefined : "Available once this delivery has finished"}>
+            <RotateCw />
             Replay delivery
           </Button>
         }
       />
       {replayError && <div className="mb-6"><Notice>{replayError}</Notice></div>}
 
-      <dl className="grid grid-cols-1 gap-x-10 gap-y-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+      <Facts>
         <Fact label="Status"><StatusMark status={d.status} attemptCount={d.attempt_count} /></Fact>
         <Fact label="Attempts in this round">{d.attempt_count}</Fact>
         <Fact label={d.status === "pending" ? "Next attempt" : "Created"}>
@@ -84,40 +87,33 @@ export default function DeliveryPage() {
         </Fact>
         <Fact label="Delivery ID"><Mono>{d.id}</Mono></Fact>
         <Fact label="Event">
-          <Link href={`/p/${projectId}/events/${d.event_id}`} className="text-dispatch hover:underline"><Mono>{d.event_id}</Mono></Link>
+          <Link href={`/p/${projectId}/events/${d.event_id}`} className="text-brand-deep hover:underline"><Mono>{d.event_id}</Mono></Link>
         </Fact>
         <Fact label="Endpoint">
-          <Link href={`/p/${projectId}/endpoints/${d.endpoint_id}`} className="text-dispatch hover:underline"><Mono>{d.endpoint_id}</Mono></Link>
+          <Link href={`/p/${projectId}/endpoints/${d.endpoint_id}`} className="text-brand-deep hover:underline"><Mono>{d.endpoint_id}</Mono></Link>
         </Fact>
-      </dl>
+      </Facts>
 
       <Section
         title="Attempts"
         description="Each point is one request to your endpoint. The gaps show how long FireWebhook waited before trying again. Select an attempt to see the response."
       >
-        {d.attempts.length === 0 && d.status !== "pending" && d.status !== "in_flight" ? (
-          <p className="text-sm text-ink-soft">No request was sent{d.last_error ? `: ${d.last_error}` : "."}</p>
-        ) : (
-          <AttemptTrace delivery={d} />
-        )}
+        <Card className="p-5">
+          {d.attempts.length === 0 && d.status !== "pending" && d.status !== "in_flight" ? (
+            <p className="text-sm text-ink-soft">No request was sent{d.last_error ? `: ${d.last_error}` : "."}</p>
+          ) : (
+            <AttemptTrace delivery={d} />
+          )}
+        </Card>
       </Section>
 
       {event && (
         <Section title="What was sent" description="The JSON body your endpoint receives. The webhook-id header is the event ID; use it to ignore duplicates.">
-          <pre className="max-h-96 overflow-auto border border-rule bg-sheet p-4 font-mono text-[13px] leading-relaxed">
+          <CodeBlock className="max-h-96">
             {JSON.stringify({ id: event.id, type: event.event_type, created_at: event.created_at, data: event.payload }, null, 2)}
-          </pre>
+          </CodeBlock>
         </Section>
       )}
     </>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-ink-soft">{label}</dt>
-      <dd className="mt-1 break-all text-ink">{children}</dd>
-    </div>
   );
 }

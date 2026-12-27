@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowLeftRight, Filter } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { describeError, projectApi, type DeliveryStatus } from "@/lib/api/client";
@@ -39,7 +40,7 @@ export default function DeliveriesPage() {
         description="Every attempt to send an event to one of your endpoints. Open a delivery to see each try and the response."
       />
 
-      <div role="group" aria-label="Filter by status" className="mb-5 flex flex-wrap gap-1 border-b border-rule">
+      <div role="group" aria-label="Filter by status" className="mb-5 inline-flex flex-wrap gap-1 rounded-xl border border-rule bg-sheet p-1 shadow-card">
         {FILTERS.map((f) => (
           <button
             key={f.value}
@@ -49,8 +50,8 @@ export default function DeliveriesPage() {
               setStatus(f.value);
               pager.reset();
             }}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm ${
-              status === f.value ? "border-dispatch font-medium text-ink" : "border-transparent text-ink-soft hover:text-ink"
+            className={`rounded-lg px-3 py-1.5 text-sm transition-colors ${
+              status === f.value ? "bg-nav font-medium text-white shadow-card" : "text-ink-soft hover:bg-subtle hover:text-ink"
             }`}
           >
             {f.label}
@@ -68,9 +69,9 @@ export default function DeliveriesPage() {
           <Pager pager={pager} nextCursor={list.data.next_cursor} />
         </>
       ) : status ? (
-        <Empty title="No deliveries with this status" />
+        <Empty title="No deliveries with this status" icon={Filter} />
       ) : (
-        <Empty title="No deliveries yet">
+        <Empty title="No deliveries yet" icon={ArrowLeftRight}>
           Deliveries appear when your application sends an event that matches one of your{" "}
           <TextLink href={`/p/${projectId}/endpoints`}>endpoints</TextLink>. Create an{" "}
           <TextLink href={`/p/${projectId}/keys`}>API key</TextLink> for your application, or send a test event from an endpoint&apos;s page.

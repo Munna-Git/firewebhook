@@ -6,7 +6,9 @@ import { useState } from "react";
 import { describeError, projectApi } from "@/lib/api/client";
 import { parseEventTypes, relativeTime } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
-import { Button, CopyButton, Empty, Field, Loading, Mono, Notice, PageHeader, Table } from "@/components/ui";
+import { Plus, Radio } from "lucide-react";
+import { EndpointState } from "@/components/status";
+import { Button, Card, CopyButton, Empty, Field, Loading, Mono, Notice, PageHeader, Table, Tag } from "@/components/ui";
 
 export default function EndpointsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -43,7 +45,7 @@ export default function EndpointsPage() {
       <PageHeader
         title="Endpoints"
         description="The URLs that receive your webhooks. Each endpoint gets the events whose type it subscribes to."
-        actions={!adding && <Button variant="primary" onClick={() => { setAdding(true); setCreated(undefined); }}>Add endpoint</Button>}
+        actions={!adding && <Button variant="primary" onClick={() => { setAdding(true); setCreated(undefined); }}><Plus />Add endpoint</Button>}
       />
 
       {created && (
@@ -57,7 +59,7 @@ export default function EndpointsPage() {
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <Mono className="break-all text-ink">{created.secret}</Mono>
               <CopyButton value={created.secret} label="Copy secret" />
-              <Link href={`/p/${projectId}/endpoints/${created.id}`} className="text-sm text-dispatch hover:underline">
+              <Link href={`/p/${projectId}/endpoints/${created.id}`} className="text-sm text-brand-deep hover:underline">
                 Open endpoint
               </Link>
             </div>
@@ -66,8 +68,12 @@ export default function EndpointsPage() {
       )}
 
       {adding && (
-        <form action={create} className="mb-10 flex max-w-2xl flex-col gap-5 border-l-2 border-dispatch bg-sheet p-5">
-          <h2 className="text-lg font-semibold">New endpoint</h2>
+        <Card className="mb-10 max-w-2xl p-6">
+        <form action={create} className="flex flex-col gap-5">
+          <div>
+            <h2 className="text-base font-semibold">New endpoint</h2>
+            <p className="mt-1 text-sm text-ink-soft">FireWebhook signs every request, so your endpoint can verify it came from here.</p>
+          </div>
           {error && <Notice>{error}</Notice>}
           <Field id="url" name="url" type="url" label="URL" placeholder="https://example.com/webhooks" required autoFocus />
           <Field
@@ -84,6 +90,7 @@ export default function EndpointsPage() {
             <Button type="button" variant="quiet" onClick={() => setAdding(false)}>Cancel</Button>
           </div>
         </form>
+        </Card>
       )}
 
       {list.loading && !list.data ? (
@@ -93,24 +100,20 @@ export default function EndpointsPage() {
       ) : list.data && list.data.length > 0 ? (
         <Table head={["URL", "Event types", "Status", "Added"]}>
           {list.data.map((e) => (
-            <tr key={e.id} className="hover:bg-paper">
+            <tr key={e.id} className="hover:bg-subtle/70">
               <td className="max-w-80">
-                <Link href={`/p/${projectId}/endpoints/${e.id}`} className="block truncate text-ink hover:text-dispatch hover:underline" title={e.url}>
+                <Link href={`/p/${projectId}/endpoints/${e.id}`} className="block truncate text-ink hover:text-brand-deep hover:underline" title={e.url}>
                   <Mono>{e.url}</Mono>
                 </Link>
                 {e.description && <p className="mt-0.5 truncate text-ink-soft">{e.description}</p>}
               </td>
-              <td className="max-w-56"><Mono className="text-ink-soft">{e.event_types.join(", ")}</Mono></td>
+              <td className="max-w-64">
+                <span className="flex flex-wrap gap-1">
+                  {e.event_types.map((t) => <Tag key={t}><Mono className="text-[12px]">{t}</Mono></Tag>)}
+                </span>
+              </td>
               <td className="whitespace-nowrap">
-                {e.status === "active" ? (
-                  e.consecutive_failures > 0 ? (
-                    <span className="text-wait">Failing ({e.consecutive_failures} in a row)</span>
-                  ) : (
-                    <span className="text-ok">Active</span>
-                  )
-                ) : (
-                  <span className="text-ink-faint">Disabled</span>
-                )}
+                <EndpointState status={e.status} failures={e.consecutive_failures} />
               </td>
               <td className="whitespace-nowrap text-ink-soft">{relativeTime(e.created_at)}</td>
             </tr>
@@ -118,7 +121,10 @@ export default function EndpointsPage() {
         </Table>
       ) : (
         !adding && (
-          <Empty title="No endpoints yet">
+          <Empty
+            title="No endpoints yet"
+            icon={Radio}
+          >
             Add the URL that should receive your webhooks. During local development, a URL on localhost works when the API runs with
             ALLOW_LOCAL_DESTINATIONS=true.
           </Empty>

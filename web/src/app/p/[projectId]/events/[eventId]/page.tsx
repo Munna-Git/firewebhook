@@ -3,10 +3,11 @@
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { describeError, projectApi } from "@/lib/api/client";
-import { dateTime } from "@/lib/format";
+import { dateTime, shortId } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
 import { DeliveryTable, isActive } from "@/components/delivery-table";
-import { Button, Empty, Loading, Mono, Notice, PageHeader, Section } from "@/components/ui";
+import { Radio, RotateCw } from "lucide-react";
+import { Button, CodeBlock, Crumbs, Empty, Fact, Facts, Loading, Mono, Notice, PageHeader, Section } from "@/components/ui";
 
 export default function EventPage() {
   const { projectId, eventId } = useParams<{ projectId: string; eventId: string }>();
@@ -49,19 +50,21 @@ export default function EventPage() {
     <>
       <PageHeader
         title={e.event_type}
+        eyebrow={<Crumbs items={[{ href: `/p/${projectId}/events`, label: "Events" }, { label: <Mono>{shortId(e.id)}</Mono> }]} />}
         description={<>Received {dateTime(e.created_at)}</>}
         actions={
           <Button variant="primary" onClick={replay} busy={busy}>
+            <RotateCw />
             Send again
           </Button>
         }
       />
       {message && <div className="mb-6"><Notice tone={message.tone}>{message.text}</Notice></div>}
 
-      <dl className="grid grid-cols-1 gap-x-10 gap-y-4 text-sm sm:grid-cols-2">
-        <div><dt className="text-ink-soft">Event ID</dt><dd className="mt-1"><Mono>{e.id}</Mono></dd></div>
-        <div><dt className="text-ink-soft">Idempotency key</dt><dd className="mt-1 break-all"><Mono>{e.idempotency_key}</Mono></dd></div>
-      </dl>
+      <Facts cols={2}>
+        <Fact label="Event ID"><Mono>{e.id}</Mono></Fact>
+        <Fact label="Idempotency key"><Mono>{e.idempotency_key}</Mono></Fact>
+      </Facts>
 
       <Section title="Deliveries" description="One delivery per endpoint subscribed to this event. Send again creates a new delivery for each endpoint that matches today.">
         {deliveries.data && deliveries.data.length > 0 ? (
@@ -69,14 +72,14 @@ export default function EventPage() {
         ) : deliveries.loading ? (
           <Loading />
         ) : (
-          <Empty title="Not sent anywhere">No active endpoint was subscribed to {e.event_type} when this event arrived.</Empty>
+          <Empty title="Not sent anywhere" icon={Radio}>No active endpoint was subscribed to {e.event_type} when this event arrived.</Empty>
         )}
       </Section>
 
       <Section title="Payload">
-        <pre className="max-h-[32rem] overflow-auto border border-rule bg-sheet p-4 font-mono text-[13px] leading-relaxed">
+        <CodeBlock className="max-h-[32rem]">
           {JSON.stringify(e.payload, null, 2)}
-        </pre>
+        </CodeBlock>
       </Section>
     </>
   );
