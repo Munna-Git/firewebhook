@@ -22,8 +22,10 @@ type logged struct{ rc *testreceiver.Receiver }
 
 func (l logged) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.rc.ServeHTTP(w, r)
-	reqs := l.rc.Requests()
-	last := reqs[len(reqs)-1]
+	last, ok := l.rc.Last()
+	if !ok {
+		return
+	}
 	sig := "not checked"
 	if len(l.rc.Secrets) > 0 {
 		sig = "INVALID"
@@ -40,10 +42,11 @@ func main() {
 	flag.Parse()
 
 	rc := testreceiver.New()
+	rc.Keep = 1 // only the latest request is needed (for this log line): memory stays flat
 	if *secret != "" {
 		rc.SetSecrets(*secret)
 	}
-	srv := &http.Server{Addr: *addr, Handler: logged{rc}, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: logged{rc}, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 64 << 10}
 	log.Printf("test receiver listening on %s (paths: /ok /status/{code} /flaky/{n} /slow/{ms} /hang /retry-after/{secs} /redirect)", *addr)
 	log.Fatal(srv.ListenAndServe())
 }

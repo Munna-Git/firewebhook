@@ -7,7 +7,7 @@ the first delivery reaches the receiver.
 
 ## Environment
 
-All numbers below come from one small machine: **2 vCPUs**, Linux, Go 1.27, PostgreSQL 16.
+Sections 1–3 come from one small machine: **2 vCPUs**, Linux, Go 1.27, PostgreSQL 16.
 The API, one worker, PostgreSQL, Prometheus and the load generator all ran on it at once, so
 they competed for the same two CPUs. Treat the numbers as a lower bound and as a comparison
 between configurations, not as a capacity figure. Run the tool on your own machine for
@@ -77,6 +77,99 @@ What this shows:
 - **The p99 tail of about 45.8 s is the lease duration.** A shorter lease would recover
   faster, but it must stay longer than the longest allowed request (30 s) so that slow but
   healthy requests are not sent twice.
+
+## 4. Production: the live deployment, observed in Grafana
+
+Sections 1–3 measure capacity. This section shows how the deployed system behaves under its
+production settings, and how that behaviour shows up in monitoring.
+
+**Environment.** AWS Lightsail in Mumbai (`ap-south-1`): 2 GB RAM, 2 vCPUs, Ubuntu 24.04. The
+whole stack from `deploy/compose.prod.yml` shares the instance: Caddy (HTTPS), the API, one
+worker, PostgreSQL, the dashboard, the demo receiver, Prometheus and Grafana. Production
+settings: `RATE_LIMIT_RPS=50` per project, default worker. The load generator ran on a laptop
+in India and reached the API over the public internet through HTTPS. Deliveries went to the
+public demo receiver (`https://<site>/receiver/...`), so every webhook also travelled through
+the URL safety checks, DNS and Caddy, like a real customer endpoint would.
+
+**How the numbers were collected.** The load test ran with `-no-wait`, so it measured only the
+API from the client side. Everything else comes from the server's Prometheus: counts are exact
+counter differences over each run, and server-side percentiles are estimated from histogram
+buckets (`histogram_quantile`).
+
+### 4a. Steady load at the rate limit: 3,000 events, 20 senders
+
+The senders try to go faster than 50 requests per second, so the API throttles them. The load
+test then waits for `Retry-After` and retries with the **same** `Idempotency-Key`, as a
+well-behaved client should.
+
+| Metric | Value |
+|---|---|
+| Events accepted / created / duplicates | 3,000 / 3,000 / **0** |
+| Requests throttled (`429`), then retried | 848 |
+| Ingest throughput | **51 events/s**, at the 50/s limit for the whole 58.6 s |
+| Deliveries succeeded / retried / dead | **3,000** / 0 / 0 |
+| Delivery attempt latency p50 / p95 / p99 (server) | 6.4 / 22.0 / 24.8 ms |
+| API latency `POST /v1/events` p50 / p95 / p99 (server) | 4.2 / 22.2 / 37.3 ms |
+| API latency p50 / p95 / p99 (client, over the internet) | 82.2 / 2,204.8 / 2,340.8 ms |
+| Queue peak: due / in flight | 50 / 9 |
+| Oldest due delivery, worst moment | 0.97 s |
+| Last delivery after the last event was sent | within about 5 s (one scrape interval) |
+
+What this shows:
+
+- **The rate limit, not the server, set the pace.** Ingest held at 51 events/s, and one
+  worker kept up: no delivery ever waited more than about a second past its due time, and the
+  queue was empty seconds after the last event.
+- **Throttled retries are safe.** 848 requests were retried after a `429`, and the
+  `duplicate` counter stayed at 0: the idempotency key makes a retry harmless.
+- **Client latency is network plus throttling.** The API answers in about 4 ms (p50) on the
+  server, while the client sees about 82 ms: the round trip and TLS from the laptop. The
+  client's p95 of 2.2 s is the `Retry-After` wait of the throttled requests (848 `429`s
+  across 3,000 events).
+  The server-side numbers are the API's own speed.
+
+![Grafana during the steady load test (overview)](images/prod-steady-1.png)
+![Grafana during the steady load test (queue and API status codes)](images/prod-steady-2.png)
+
+### 4b. Retries: 300 events to a receiver that fails twice
+
+The endpoint was `/receiver/flaky/2`: the receiver answers `500` to the first two attempts of
+every webhook and `200` to the third.
+
+| Metric | Value |
+|---|---|
+| Events accepted / created / duplicates | 300 / 300 / 0 |
+| Requests throttled (`429`), then retried | 27 |
+| Delivery attempts: failed / succeeded | **600 / 300** (exactly 2 failures and 1 success per event) |
+| Deliveries dead-lettered or lost | **0** |
+| Per-attempt success rate in Grafana | 33.3% (1 success in 3 attempts) |
+| Queue peak: pending (waiting for a retry) / due / in flight | 300 / 48 / 8 |
+| Delivery attempt latency p50 / p95 / p99 (server) | 6.6 / 22.5 / 66.1 ms |
+| First event sent to last delivery | 49 s |
+
+What this shows:
+
+- **At-least-once delivery with backoff.** Every event failed twice and was then delivered.
+  The 49 s matches the default retry schedule: 5 s, then 30 s, each ±20% jitter, plus the
+  4.7 s it took to send the events.
+- **The success-rate panel counts attempts, not events.** 33.3% here is correct and expected;
+  dead letters (0) and the backlog draining to 0 are what show nothing was lost.
+- **Retries wait off the hot path.** All 300 deliveries sat in `pending` until their retry
+  time, without holding a worker. At most 8 were in flight at once.
+
+![Grafana during the retry test (delivery outcomes and success rate)](images/prod-retries-1.png)
+![Grafana during the retry test (queue and worker activity)](images/prod-retries-2.png)
+
+### Repeat it
+
+With Prometheus and Grafana open through the SSH tunnel (`docs/deployment.md`, "Monitoring"):
+
+```bash
+go run ./cmd/loadtest -api https://<site> -receiver-url https://<site>/receiver/ok -no-wait -events 3000 -concurrency 20
+go run ./cmd/loadtest -api https://<site> -receiver-url https://<site>/receiver/flaky/2 -no-wait -events 300
+```
+
+Each run creates a throwaway `loadtest-…@example.com` account and project in production.
 
 ## Reproduce on your machine
 
