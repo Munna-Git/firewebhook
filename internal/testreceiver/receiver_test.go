@@ -1,6 +1,7 @@
 package testreceiver
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,7 +10,7 @@ import (
 )
 
 func send(rc *Receiver, path, webhookID string) int {
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, strings.NewReader("{}"))
 	req.Header.Set("webhook-id", webhookID)
 	rec := httptest.NewRecorder()
 	rc.ServeHTTP(rec, req)
