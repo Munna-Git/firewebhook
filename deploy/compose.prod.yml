@@ -122,6 +122,7 @@ services:
   receiver:
     <<: *app
     image: ${IMAGE_REGISTRY}/firewebhook-testreceiver:${IMAGE_TAG:-latest}
+    mem_limit: 64m # it is public: a hard cap, on top of its bounded memory use
 
   # Daily pg_dump into ./backups, keeping 14 days. See docs/deployment.md.
   backup:

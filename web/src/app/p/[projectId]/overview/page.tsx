@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -14,6 +14,7 @@ import {
   Radio,
   RotateCw,
   Send,
+  Sparkles,
   XOctagon,
 } from "lucide-react";
 import { accountApi, describeError, projectApi, type Delivery, type Endpoint } from "@/lib/api/client";
@@ -78,7 +79,13 @@ export default function OverviewPage() {
     return (
       <>
         {header}
-        <GetStarted projectId={projectId} hasEndpoint={endpoints.length > 0} hasKey={hasKey} firstEndpoint={endpoints[0]} />
+        <GetStarted
+          projectId={projectId}
+          hasEndpoint={endpoints.length > 0}
+          hasKey={hasKey}
+          firstEndpoint={endpoints[0]}
+          endpoints={endpoints}
+        />
       </>
     );
   }
@@ -361,11 +368,13 @@ function GetStarted({
   hasEndpoint,
   hasKey,
   firstEndpoint,
+  endpoints,
 }: {
   projectId: string;
   hasEndpoint: boolean;
   hasKey: boolean;
   firstEndpoint?: Endpoint;
+  endpoints: Endpoint[];
 }) {
   const steps = [
     {
@@ -448,9 +457,92 @@ function GetStarted({
           );
         })}
       </ol>
+      <RetryDemo projectId={projectId} endpoints={endpoints} />
       <p className="border-t border-rule bg-subtle px-6 py-3 text-[13px] text-ink-soft">
         Prefer to read first? The <TextLink href={`/p/${projectId}/keys`}>API keys page</TextLink> has a ready-to-run curl example.
       </p>
     </Card>
+  );
+}
+
+// ---- one-click retry demo ----
+
+/** The deployment's public demo receiver: fails the first two attempts of every webhook. */
+const DEMO_PATH = "/receiver/flaky/2";
+
+/** True when this site serves the demo receiver (production behind Caddy), not in local development. */
+function useDemoReceiver(): boolean {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch("/receiver/ok", { cache: "no-store" })
+      .then(async (res) => res.ok && (await res.text()) === "ok")
+      .then((ok) => live && setAvailable(ok))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return available;
+}
+
+/**
+ * Points an endpoint at the demo receiver and sends it a test event, then opens
+ * the delivery: the visitor watches two failures, the backoff and the success.
+ * It uses the public API like any client, so URL checks and rate limits apply.
+ */
+function RetryDemo({ projectId, endpoints }: { projectId: string; endpoints: Endpoint[] }) {
+  const router = useRouter();
+  const available = useDemoReceiver();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  if (!available) return null;
+
+  async function start() {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const api = projectApi(projectId);
+      const url = `${window.location.origin}${DEMO_PATH}`;
+      let endpoint = endpoints.find((e) => e.url === url && e.status === "active");
+      if (!endpoint) {
+        const { data, error } = await api.POST("/v1/endpoints", {
+          body: { url, description: "Demo: fails twice, then succeeds", event_types: ["demo.retry"] },
+        });
+        if (error || !data) throw new Error(describeError(error));
+        endpoint = data;
+      }
+      const { data, error } = await api.POST("/v1/endpoints/{endpoint_id}/test", {
+        params: { path: { endpoint_id: endpoint.id } },
+      });
+      if (error || !data) throw new Error(describeError(error));
+      router.push(`/p/${projectId}/deliveries/${data.id}`);
+    } catch (e) {
+      setError(describeError(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-4 border-t border-rule px-6 py-5">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-wash text-brand-deep">
+        <Sparkles aria-hidden className="size-4" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-medium text-ink">Just looking? Watch a retry happen</span>
+        <span className="mt-0.5 block text-sm text-ink-soft">
+          This adds an endpoint pointing at a demo receiver that fails twice, then succeeds, and sends it a test event. You
+          will see each attempt, the backoff between them, and the delivery land, in about 40 seconds.
+        </span>
+        {error && (
+          <span className="mt-3 block">
+            <Notice>{error}</Notice>
+          </span>
+        )}
+      </span>
+      <Button onClick={start} busy={busy}>
+        Try a failing endpoint
+      </Button>
+    </div>
   );
 }

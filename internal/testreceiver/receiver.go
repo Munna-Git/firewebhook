@@ -15,6 +15,10 @@
 //
 // When Secrets is set, every request's Standard Webhooks signature is checked
 // and recorded (it does not change the response).
+//
+// Memory stays bounded when the receiver is public (the demo receiver in
+// production): set Keep to remember only the latest requests, and the /flaky
+// counters use short keys that expire after an hour.
 package testreceiver
 
 import (
@@ -44,14 +48,39 @@ type Receiver struct {
 	// Secrets, if set, are used to verify signatures (whsec_... values).
 	Secrets []string
 
+	// Keep, if above 0, is how many of the most recent requests Requests
+	// returns; older ones are forgotten. 0 keeps every request (tests).
+	Keep int
+
 	mu       sync.Mutex
 	requests []Request
-	seen     map[string]int // per path+webhook-id request count, for /flaky
+	seen     map[string]*seenCount // per path+webhook-id request count, for /flaky
 }
+
+type seenCount struct {
+	n    int
+	last time.Time
+}
+
+const (
+	maxSeen  = 50_000    // /flaky counters kept before old ones are pruned
+	seenTTL  = time.Hour // a counter unused this long is forgotten
+	maxKeyIn = 200       // bytes of path and of webhook-id used in a counter key
+)
 
 // New creates a Receiver.
 func New(secrets ...string) *Receiver {
-	return &Receiver{Secrets: secrets, seen: make(map[string]int)}
+	return &Receiver{Secrets: secrets, seen: make(map[string]*seenCount)}
+}
+
+// Last returns the most recent request, if any.
+func (rc *Receiver) Last() (Request, bool) {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if len(rc.requests) == 0 {
+		return Request{}, false
+	}
+	return rc.requests[len(rc.requests)-1], true
 }
 
 // Requests returns a copy of everything received so far.
@@ -96,9 +125,11 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body, 5*time.Minute, time.Now()) == nil
 	}
 	rc.requests = append(rc.requests, req)
-	key := r.URL.Path + "|" + req.WebhookID
-	rc.seen[key]++
-	seen := rc.seen[key]
+	if rc.Keep > 0 && len(rc.requests) > rc.Keep {
+		// Copy into a new slice so the forgotten requests can be freed.
+		rc.requests = append([]Request(nil), rc.requests[len(rc.requests)-rc.Keep:]...)
+	}
+	seen := rc.count(truncate(r.URL.Path)+"|"+truncate(req.WebhookID), req.ReceivedAt)
 	rc.mu.Unlock()
 
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -143,4 +174,34 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// count records one more request for key and returns the total. The caller
+// holds rc.mu.
+func (rc *Receiver) count(key string, now time.Time) int {
+	c := rc.seen[key]
+	if c == nil {
+		if len(rc.seen) >= maxSeen {
+			for k, old := range rc.seen {
+				if now.Sub(old.last) > seenTTL {
+					delete(rc.seen, k)
+				}
+			}
+			if len(rc.seen) >= maxSeen { // all recent: start over rather than grow
+				rc.seen = make(map[string]*seenCount)
+			}
+		}
+		c = &seenCount{}
+		rc.seen[key] = c
+	}
+	c.n++
+	c.last = now
+	return c.n
+}
+
+func truncate(s string) string {
+	if len(s) > maxKeyIn {
+		return s[:maxKeyIn]
+	}
+	return s
 }
