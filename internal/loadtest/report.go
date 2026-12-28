@@ -10,15 +10,24 @@ import (
 func (r Report) Print(w io.Writer) {
 	pf := printer(w)
 	pf("\nEvents sent        %d (accepted %d, errors %d, rate-limited retries %d)\n", r.Events, r.Accepted, r.Errors, r.RateLimited)
-	pf("Delivered          %d (missing %d, duplicates %d)\n", r.Delivered, r.Missing, r.Duplicates)
+	if r.DeliveryMeasured {
+		pf("Delivered          %d (missing %d, duplicates %d)\n", r.Delivered, r.Missing, r.Duplicates)
+	} else {
+		pf("Delivered          not measured (remote receiver: see Grafana)\n")
+	}
 	pf("Ingest throughput  %.0f events/s\n", r.IngestRate())
-	pf("Delivery throughput %.0f events/s (end to end)\n\n", r.DeliveryRate())
+	if r.DeliveryMeasured {
+		pf("Delivery throughput %.0f events/s (end to end)\n", r.DeliveryRate())
+	}
+	pf("\n")
 	pf("%-24s %10s %10s %10s %10s\n", "latency", "p50", "p95", "p99", "max")
 	row := func(name string, p Percentiles) {
 		pf("%-24s %10s %10s %10s %10s\n", name, ms(p.P50), ms(p.P95), ms(p.P99), ms(p.Max))
 	}
 	row("API (POST /v1/events)", r.Ingest)
-	row("end to end (delivered)", r.EndToEnd)
+	if r.DeliveryMeasured {
+		row("end to end (delivered)", r.EndToEnd)
+	}
 }
 
 // Markdown writes the summary as a Markdown table, ready for docs/benchmarks.md.

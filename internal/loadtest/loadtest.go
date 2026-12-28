@@ -32,7 +32,11 @@ type Config struct {
 	Listen      string        // address the built-in receiver listens on, e.g. :9300
 	ReceiverURL string        // how the worker reaches the receiver; empty means the receiver's own address
 	Timeout     time.Duration // give up waiting for deliveries after this long
-	Log         io.Writer     // progress messages; nil for none
+	// NoWait skips the built-in receiver: events go to ReceiverURL (required),
+	// for example a deployed receiver, and deliveries are not measured here.
+	// Use it against a live deployment and watch deliveries in Grafana.
+	NoWait bool
+	Log    io.Writer // progress messages; nil for none
 }
 
 // Report is what a run measured.
@@ -44,6 +48,9 @@ type Report struct {
 	Delivered   int // distinct events that reached the receiver
 	Duplicates  int // deliveries beyond the first for the same event (at-least-once in action)
 	Missing     int // accepted but not delivered before the timeout
+	// DeliveryMeasured is false in NoWait runs: Delivered, Duplicates, Missing
+	// and EndToEnd are then not known.
+	DeliveryMeasured bool
 
 	IngestDuration time.Duration // first send to last API response
 	TotalDuration  time.Duration // first send to last delivery
@@ -105,18 +112,24 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 		}
 	}
 
-	// 1. Receiver.
+	// 1. Receiver (unless deliveries go to a remote one).
 	rc := &receiver{first: make(map[string]time.Time)}
-	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
-	if err != nil {
-		return nil, fmt.Errorf("receiver: %w", err)
+	if cfg.NoWait {
+		if cfg.ReceiverURL == "" {
+			return nil, errors.New("loadtest: NoWait needs a ReceiverURL")
+		}
+	} else {
+		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Listen)
+		if err != nil {
+			return nil, fmt.Errorf("receiver: %w", err)
+		}
+		if cfg.ReceiverURL == "" {
+			cfg.ReceiverURL = "http://" + ln.Addr().String()
+		}
+		srv := &http.Server{Handler: rc, ReadHeaderTimeout: 5 * time.Second}
+		go func() { _ = srv.Serve(ln) }()
+		defer func() { _ = srv.Close() }()
 	}
-	if cfg.ReceiverURL == "" {
-		cfg.ReceiverURL = "http://" + ln.Addr().String()
-	}
-	srv := &http.Server{Handler: rc, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = srv.Serve(ln) }()
-	defer func() { _ = srv.Close() }()
 
 	client := &http.Client{
 		Timeout:   15 * time.Second,
@@ -174,9 +187,25 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	close(jobs)
 	wg.Wait()
 	ingestDone := time.Now()
-	logf("API accepted %d events in %s; waiting for deliveries", len(results), ingestDone.Sub(begin).Round(time.Millisecond))
+	logf("API accepted %d events in %s", len(results), ingestDone.Sub(begin).Round(time.Millisecond))
+
+	rep := &Report{
+		Events: cfg.Events, Accepted: len(results),
+		Errors: int(errorsN.Load()), RateLimited: int(rateLimited.Load()),
+		IngestDuration: ingestDone.Sub(begin),
+	}
+	var ingest []time.Duration
+	for _, r := range results {
+		ingest = append(ingest, r.latency)
+	}
+	rep.Ingest = percentiles(ingest)
+	if cfg.NoWait {
+		logf("deliveries go to %s and are not measured here; watch them in Grafana", cfg.ReceiverURL)
+		return rep, nil
+	}
 
 	// 4. Wait for deliveries.
+	logf("waiting for deliveries")
 	deadline := time.Now().Add(cfg.Timeout)
 	for rc.count() < len(results) && time.Now().Before(deadline) && ctx.Err() == nil {
 		time.Sleep(50 * time.Millisecond)
@@ -185,16 +214,11 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	// 5. Measure.
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	rep := &Report{
-		Events: cfg.Events, Accepted: len(results),
-		Errors: int(errorsN.Load()), RateLimited: int(rateLimited.Load()),
-		Duplicates:     rc.duplicates,
-		IngestDuration: ingestDone.Sub(begin),
-	}
-	var ingest, e2e []time.Duration
+	rep.DeliveryMeasured = true
+	rep.Duplicates = rc.duplicates
+	var e2e []time.Duration
 	var last time.Time
 	for _, r := range results {
-		ingest = append(ingest, r.latency)
 		arrived, ok := rc.first[r.id]
 		if !ok {
 			rep.Missing++
@@ -209,7 +233,6 @@ func Run(ctx context.Context, cfg Config) (*Report, error) {
 	if !last.IsZero() {
 		rep.TotalDuration = last.Sub(begin)
 	}
-	rep.Ingest = percentiles(ingest)
 	rep.EndToEnd = percentiles(e2e)
 	return rep, nil
 }

@@ -3,10 +3,29 @@
 import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { describeError, projectApi, type Schemas } from "@/lib/api/client";
-import { dateTime, parseEventTypes, relativeTime } from "@/lib/format";
+import { dateTime, parseEventTypes, relativeTime, shortId } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
 import { DeliveryTable } from "@/components/delivery-table";
-import { Button, ConfirmButton, CopyButton, Empty, Field, Loading, Mono, Notice, PageHeader, Section } from "@/components/ui";
+import { Eye, Pause, Play, RefreshCw, Zap } from "lucide-react";
+import { EndpointState } from "@/components/status";
+import {
+  Button,
+  Card,
+  ConfirmButton,
+  CopyButton,
+  Crumbs,
+  Empty,
+  Fact,
+  Facts,
+  Field,
+  inputClass,
+  Loading,
+  Mono,
+  Notice,
+  PageHeader,
+  Section,
+  Tag,
+} from "@/components/ui";
 
 type Secret = Schemas["SigningSecret"];
 
@@ -111,13 +130,16 @@ export default function EndpointPage() {
     <>
       <PageHeader
         title={ep.description || "Endpoint"}
+        eyebrow={<Crumbs items={[{ href: `/p/${projectId}/endpoints`, label: "Endpoints" }, { label: <Mono>{shortId(ep.id)}</Mono> }]} />}
         description={<Mono className="break-all text-ink">{ep.url}</Mono>}
         actions={
           <>
             <Button variant="primary" onClick={sendTest} busy={busy === "test"} disabled={!active}>
+              <Zap />
               Send test event
             </Button>
             <Button onClick={toggle} busy={busy === "toggle"}>
+              {active ? <Pause /> : <Play />}
               {active ? "Disable" : "Enable"}
             </Button>
           </>
@@ -125,22 +147,23 @@ export default function EndpointPage() {
       />
       {message && <div className="mb-6"><Notice tone={message.tone}>{message.text}</Notice></div>}
 
-      <dl className="grid grid-cols-1 gap-x-10 gap-y-4 text-sm sm:grid-cols-3">
-        <div>
-          <dt className="text-ink-soft">Status</dt>
-          <dd className="mt-1">
-            {active ? <span className="text-ok">Active</span> : <span className="text-ink-faint">Disabled{ep.disabled_reason ? `: ${ep.disabled_reason}` : ""}</span>}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-ink-soft">Failures in a row</dt>
-          <dd className={`mt-1 ${ep.consecutive_failures > 0 ? "text-wait" : ""}`}>{ep.consecutive_failures}</dd>
-        </div>
-        <div>
-          <dt className="text-ink-soft">Endpoint ID</dt>
-          <dd className="mt-1"><Mono>{ep.id}</Mono></dd>
-        </div>
-      </dl>
+      <Facts>
+        <Fact label="Status">
+          <span className="flex flex-wrap items-center gap-2">
+            <EndpointState status={ep.status} failures={0} />
+            {!active && ep.disabled_reason && <span className="text-ink-faint">{ep.disabled_reason}</span>}
+          </span>
+        </Fact>
+        <Fact label="Failures in a row">
+          <span className={ep.consecutive_failures > 0 ? "font-medium text-wait" : ""}>{ep.consecutive_failures}</span>
+        </Fact>
+        <Fact label="Endpoint ID"><Mono>{ep.id}</Mono></Fact>
+        <Fact label="Event types">
+          <span className="flex flex-wrap gap-1">
+            {ep.event_types.map((t) => <Tag key={t}><Mono className="text-[12px]">{t}</Mono></Tag>)}
+          </span>
+        </Fact>
+      </Facts>
 
       <Section title="Recent deliveries">
         {recent.data && recent.data.length > 0 ? (
@@ -148,11 +171,12 @@ export default function EndpointPage() {
         ) : recent.loading ? (
           <Loading />
         ) : (
-          <Empty title="Nothing delivered here yet">Send a test event to check that your endpoint answers and verifies signatures.</Empty>
+          <Empty title="Nothing delivered here yet" icon={Zap}>Send a test event to check that your endpoint answers and verifies signatures.</Empty>
         )}
       </Section>
 
       <Section title="Settings">
+        <Card className="p-6">
         <form action={save} className="flex max-w-2xl flex-col gap-5" key={ep.updated_at}>
           <Field id="url" name="url" type="url" label="URL" defaultValue={ep.url} required />
           <Field
@@ -168,16 +192,18 @@ export default function EndpointPage() {
             <Button type="submit" busy={busy === "save"}>Save changes</Button>
           </div>
         </form>
+        </Card>
       </Section>
 
       <Section
         title="Signing secret"
         description="Your endpoint uses this secret to verify the webhook-signature header. Viewing it is recorded in the project's audit log."
       >
+        <Card className="p-6">
         {secrets ? (
           <ul className="flex flex-col gap-3">
             {secrets.map((s, i) => (
-              <li key={s.secret} className="flex flex-wrap items-center gap-3 border-b border-rule pb-3">
+              <li key={s.secret} className="flex flex-wrap items-center gap-3 rounded-lg border border-rule bg-subtle px-3 py-2.5">
                 <Mono className="break-all text-ink">{s.secret}</Mono>
                 <CopyButton value={s.secret} />
                 <span className="text-sm text-ink-soft">
@@ -191,7 +217,7 @@ export default function EndpointPage() {
             ))}
           </ul>
         ) : (
-          <Button onClick={reveal} busy={busy === "reveal"}>Show secret</Button>
+          <Button onClick={reveal} busy={busy === "reveal"}><Eye />Show secret</Button>
         )}
 
         <div className="mt-6 flex max-w-2xl flex-col gap-3 sm:flex-row sm:items-end">
@@ -201,22 +227,26 @@ export default function EndpointPage() {
               id="grace"
               value={grace}
               onChange={(e) => setGrace(Number(e.target.value))}
-              className="h-10 rounded-[3px] border border-rule-strong bg-sheet px-3 text-[15px]"
+              className={inputClass}
             >
               {GRACE.map((g) => (
                 <option key={g.seconds} value={g.seconds}>{g.label}</option>
               ))}
             </select>
           </div>
-          <Button onClick={rotate} busy={busy === "rotate"}>Create new secret</Button>
+          <Button onClick={rotate} busy={busy === "rotate"} className="h-10"><RefreshCw />Create new secret</Button>
         </div>
         <p className="mt-2 max-w-prose text-sm text-ink-soft">
           While both secrets work, every webhook carries a signature for each, so your endpoint can switch without missing any.
         </p>
+        </Card>
       </Section>
 
       <Section title="Delete endpoint" description="It stops receiving events immediately. Waiting deliveries are cancelled; past deliveries stay in the log.">
-        <ConfirmButton label="Delete endpoint" confirmLabel="Delete permanently" onConfirm={remove} busy={busy === "delete"} />
+        <Card className="flex flex-wrap items-center justify-between gap-4 border-dead/25 p-5">
+          <p className="text-sm text-ink-soft">This cannot be undone.</p>
+          <ConfirmButton label="Delete endpoint" confirmLabel="Delete permanently" onConfirm={remove} busy={busy === "delete"} />
+        </Card>
       </Section>
     </>
   );

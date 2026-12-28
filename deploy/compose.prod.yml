@@ -142,6 +142,46 @@ services:
       db:
         condition: service_healthy
 
+  # ---- Monitoring ----
+  # Prometheus scrapes the api and worker on their private metrics ports
+  # (9101, 9102); Grafana shows the FireWebhook dashboard. Both are published
+  # on 127.0.0.1 only: they are NOT reachable from the internet. View them
+  # through an SSH tunnel (docs/deployment.md, "Monitoring").
+  prometheus:
+    <<: *app
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=1GB
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    mem_limit: 384m
+
+  grafana:
+    <<: *app
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # Viewing without logging in is fine: only someone with SSH access to
+      # this server can reach Grafana at all.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    mem_limit: 320m
+    depends_on:
+      - prometheus
+
 networks:
   internal:
     ipam:
@@ -152,3 +192,4 @@ volumes:
   pgdata:
   caddy_data:
   caddy_config:
+  prometheus_data:

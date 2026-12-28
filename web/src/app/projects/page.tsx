@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { accountApi, describeError } from "@/lib/api/client";
 import { relativeTime } from "@/lib/format";
-import { Button, Empty, Field, Loading, Mono, Notice, PageHeader } from "@/components/ui";
+import { ArrowRight, FolderPlus, Plus } from "lucide-react";
+import { Button, Card, Empty, Field, Loading, Logo, Mono, Notice, PageHeader } from "@/components/ui";
+import { ProjectAvatar } from "@/components/sidebar";
 import { useLoad } from "@/lib/use-load";
 import { SignOutButton } from "@/components/sign-out";
 
@@ -29,42 +31,64 @@ export default function ProjectsPage() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-6 py-12">
-      <PageHeader
-        title="Projects"
-        description="A project holds one application's endpoints, API keys and delivery history."
-        actions={<SignOutButton />}
-      />
+    <div className="min-h-dvh">
+      <header className="border-b border-rule bg-sheet">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-6 py-3.5">
+          <Logo />
+          <SignOutButton />
+        </div>
+      </header>
 
-      {projects.loading && !projects.data ? (
-        <Loading />
-      ) : projects.error ? (
-        <Notice>{projects.error}</Notice>
-      ) : projects.data && projects.data.length > 0 ? (
-        <ul className="border-y border-rule-strong bg-sheet">
-          {projects.data.map((p) => (
-            <li key={p.id} className="border-b border-rule last:border-0">
-              <Link href={`/p/${p.id}/deliveries`} className="flex items-baseline justify-between gap-4 px-4 py-4 hover:bg-paper">
-                <span className="font-medium text-ink">{p.name}</span>
-                <span className="flex items-baseline gap-4 text-sm text-ink-faint">
-                  <Mono>{p.id}</Mono>
-                  <span className="hidden sm:inline">created {relativeTime(p.created_at)}</span>
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <Empty title="No projects yet">Create one below for the application whose webhooks you want to send.</Empty>
-      )}
+      <main className="mx-auto max-w-5xl px-6 py-10">
+        <PageHeader
+          title="Projects"
+          description="A project holds one application's endpoints, API keys and delivery history."
+        />
 
-      <form action={create} className="mt-10 flex flex-col gap-4 sm:flex-row sm:items-end">
-        <Field id="name" name="name" label="New project" placeholder="Orders service" required maxLength={100} className="flex-1" />
-        <Button type="submit" variant="primary" busy={busy} className="h-10">
-          Create project
-        </Button>
-      </form>
-      {error && <div className="mt-4"><Notice>{error}</Notice></div>}
-    </main>
+        {projects.loading && !projects.data ? (
+          <Loading rows={3} />
+        ) : projects.error ? (
+          <Notice>{projects.error}</Notice>
+        ) : projects.data && projects.data.length > 0 ? (
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {projects.data.map((p) => (
+              <li key={p.id}>
+                <Link
+                  href={`/p/${p.id}/overview`}
+                  className="group flex h-full flex-col rounded-xl border border-rule bg-sheet p-5 shadow-card transition hover:-translate-y-0.5 hover:border-brand/40 hover:shadow-raised"
+                >
+                  <span className="flex items-center gap-3">
+                    <ProjectAvatar name={p.name} />
+                    <span className="min-w-0 flex-1 truncate font-medium text-ink">{p.name}</span>
+                    <ArrowRight aria-hidden className="size-4 text-ink-faint transition group-hover:translate-x-0.5 group-hover:text-brand" />
+                  </span>
+                  <span className="mt-5 flex items-center justify-between gap-3 border-t border-rule pt-3 text-[13px] text-ink-faint">
+                    <Mono className="truncate">{p.id}</Mono>
+                    <span className="whitespace-nowrap">{relativeTime(p.created_at)}</span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Empty title="No projects yet" icon={FolderPlus}>
+            Create one below for the application whose webhooks you want to send.
+          </Empty>
+        )}
+
+        <Card className="mt-10 p-5">
+          <h2 className="font-semibold text-ink">Create a project</h2>
+          <p className="mt-1 text-sm text-ink-soft">Use one project per application or environment.</p>
+          <form action={create} className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-end">
+            <Field id="name" name="name" label="New project" placeholder="Orders service" required maxLength={100} className="flex-1" />
+            <Button type="submit" variant="primary" busy={busy} className="h-10">
+              <Plus />
+              Create project
+            </Button>
+          </form>
+          {error && <div className="mt-4"><Notice>{error}</Notice></div>}
+        </Card>
+      </main>
+    </div>
   );
 }

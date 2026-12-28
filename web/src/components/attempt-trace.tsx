@@ -35,12 +35,12 @@ export function AttemptTrace({ delivery }: { delivery: DeliveryDetail }) {
       </ol>
 
       {current ? (
-        <div className="mt-6 border-t border-rule pt-5" aria-live="polite">
+        <div className="mt-5 border-t border-rule pt-5" aria-live="polite">
           <h3 className="font-medium text-ink">
             Attempt {current.attempt_number}{" "}
             <span className="font-normal text-ink-soft">started {dateTime(current.started_at)}</span>
           </h3>
-          <dl className="mt-3 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
+          <dl className="mt-3 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 rounded-lg bg-subtle px-4 py-3 text-sm">
             <dt className="text-ink-soft">Response</dt>
             <dd>
               <HttpCode code={current.response_status} />
@@ -57,7 +57,7 @@ export function AttemptTrace({ delivery }: { delivery: DeliveryDetail }) {
           {current.response_body_snippet ? (
             <>
               <p className="mt-4 text-sm text-ink-soft">Response body (first 4 KB)</p>
-              <pre className="mt-1.5 max-h-72 overflow-auto border border-rule bg-paper p-3 font-mono text-[13px] leading-relaxed whitespace-pre-wrap break-words">
+              <pre className="mt-1.5 max-h-72 overflow-auto rounded-lg border border-nav-line bg-nav p-3 font-mono text-[13px] leading-relaxed whitespace-pre-wrap break-words text-nav-text">
                 {current.response_body_snippet}
               </pre>
             </>
@@ -77,8 +77,8 @@ function AttemptNode({ attempt, active, onSelect }: { attempt: Attempt; active: 
       type="button"
       onClick={onSelect}
       aria-pressed={active}
-      className={`group flex min-w-36 items-center gap-3 rounded-[3px] border px-3 py-2.5 text-left transition-colors md:flex-col md:items-start md:gap-1.5 ${
-        active ? "border-ink bg-sheet" : "border-transparent hover:border-rule-strong"
+      className={`group flex min-w-36 items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-all md:flex-col md:items-start md:gap-1.5 ${
+        active ? "border-brand/50 bg-brand-wash/60 shadow-card ring-3 ring-brand/10" : "border-rule bg-sheet hover:border-rule-strong"
       }`}
     >
       <span
@@ -102,7 +102,7 @@ function Gap({ label, emphasis = false, dashed = false }: { label: string; empha
   return (
     <div className="flex items-center self-stretch pl-[1.15rem] md:min-w-28 md:flex-col md:justify-center md:self-auto md:pl-0">
       <span aria-hidden className={`h-8 border-l-2 md:hidden ${line} border-rule-strong`} />
-      <span className={`ml-3 text-xs md:order-first md:mb-1 md:ml-0 ${emphasis ? "font-medium text-dispatch" : "text-ink-faint"}`}>
+      <span className={`ml-3 text-xs md:order-first md:mb-1 md:ml-0 ${emphasis ? "font-medium text-brand-deep" : "text-ink-faint"}`}>
         {label}
       </span>
       <span aria-hidden className={`hidden w-full border-t-2 md:block ${line} border-rule-strong`} />
@@ -118,7 +118,7 @@ function Ending({ delivery, hasAttempts }: { delivery: DeliveryDetail; hasAttemp
     case "succeeded":
       return null;
     case "in_flight":
-      marker = <span className="inline-block size-3 rotate-45 bg-dispatch" />;
+      marker = <span className="inline-block size-3 rotate-45 animate-pulse-soft bg-flight" />;
       text = "Sending now";
       break;
     case "pending":

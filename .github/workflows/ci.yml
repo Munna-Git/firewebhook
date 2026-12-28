@@ -173,6 +173,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check config (a broken config would fail the production deploy)
+        run: docker run --rm -v "$PWD/deploy/prometheus":/etc/prometheus --entrypoint promtool prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
       - name: Check rules
         run: docker run --rm -v "$PWD/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 check rules alerts.yml
       - name: Test alert rules

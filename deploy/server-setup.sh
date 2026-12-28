@@ -76,6 +76,7 @@ IMAGE_TAG=latest
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 JWT_SECRET=$(openssl rand -hex 32)
 SECRETS_ENCRYPTION_KEY=$(openssl rand -base64 32)
+GRAFANA_ADMIN_PASSWORD=$(openssl rand -hex 12)
 RATE_LIMIT_RPS=50
 ENV
   echo "created $ENV_FILE with new secrets"

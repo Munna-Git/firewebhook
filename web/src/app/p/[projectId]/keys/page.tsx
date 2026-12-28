@@ -5,7 +5,8 @@ import { useState } from "react";
 import { accountApi, describeError } from "@/lib/api/client";
 import { relativeTime } from "@/lib/format";
 import { useLoad } from "@/lib/use-load";
-import { Button, ConfirmButton, CopyButton, Empty, Field, Loading, Mono, Notice, PageHeader, Table } from "@/components/ui";
+import { KeyRound, Plus } from "lucide-react";
+import { Button, Card, CodeBlock, ConfirmButton, CopyButton, Empty, Field, Loading, Mono, Notice, PageHeader, Table, Tag } from "@/components/ui";
 
 export default function KeysPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -61,10 +62,12 @@ export default function KeysPage() {
         </div>
       )}
 
-      <form action={create} className="mb-10 flex max-w-2xl flex-col gap-3 sm:flex-row sm:items-end">
+      <Card className="mb-8 p-5">
+      <form action={create} className="flex max-w-2xl flex-col gap-3 sm:flex-row sm:items-end">
         <Field id="name" name="name" label="New key" placeholder="production backend" required maxLength={100} className="flex-1" />
-        <Button type="submit" variant="primary" busy={busy === "create"} className="h-10">Create key</Button>
+        <Button type="submit" variant="primary" busy={busy === "create"} className="h-10"><Plus />Create key</Button>
       </form>
+      </Card>
       {error && <div className="mb-6"><Notice>{error}</Notice></div>}
 
       {keys.loading && !keys.data ? (
@@ -75,13 +78,18 @@ export default function KeysPage() {
         <Table head={["Name", "Key", "Last used", "Created", ""]}>
           {keys.data.map((k) => (
             <tr key={k.id}>
-              <td className="font-medium">{k.name}</td>
+              <td className="font-medium">
+                <span className="flex items-center gap-2.5">
+                  <span className="flex size-7 items-center justify-center rounded-md bg-subtle text-ink-soft"><KeyRound aria-hidden className="size-3.5" /></span>
+                  {k.name}
+                </span>
+              </td>
               <td><Mono className="text-ink-soft">{k.prefix}…</Mono></td>
               <td className="whitespace-nowrap text-ink-soft">{k.last_used_at ? relativeTime(k.last_used_at) : "Never"}</td>
               <td className="whitespace-nowrap text-ink-soft">{relativeTime(k.created_at)}</td>
               <td className="text-right">
                 {k.revoked_at ? (
-                  <span className="text-sm text-ink-faint">Revoked {relativeTime(k.revoked_at)}</span>
+                  <Tag>Revoked {relativeTime(k.revoked_at)}</Tag>
                 ) : (
                   <ConfirmButton label="Revoke" confirmLabel="Revoke key" onConfirm={() => revoke(k.id)} busy={busy === k.id} />
                 )}
@@ -90,19 +98,19 @@ export default function KeysPage() {
           ))}
         </Table>
       ) : (
-        <Empty title="No API keys yet">Create one above and give it to your application to start sending events.</Empty>
+        <Empty title="No API keys yet" icon={KeyRound}>Create one above and give it to your application to start sending events.</Empty>
       )}
 
-      <section className="mt-12 max-w-prose">
-        <h2 className="text-lg font-semibold">Sending an event</h2>
+      <section className="mt-12 max-w-3xl">
+        <h2 className="text-base font-semibold">Sending an event</h2>
         <p className="mt-1 text-sm text-ink-soft">
           Use a unique Idempotency-Key per event, such as your own order ID. Retrying with the same key never creates a second event.
         </p>
-        <pre className="mt-3 overflow-x-auto border border-rule bg-sheet p-4 font-mono text-[13px] leading-relaxed">{`curl -X POST $FIREWEBHOOK_API/v1/events \\
+        <CodeBlock className="mt-3">{`curl -X POST $FIREWEBHOOK_API/v1/events \\
   -H "Authorization: Bearer fwk_..." \\
   -H "Idempotency-Key: order-1042-completed" \\
   -H "Content-Type: application/json" \\
-  -d '{"event_type":"order.completed","payload":{"order_id":"ord_1042"}}'`}</pre>
+  -d '{"event_type":"order.completed","payload":{"order_id":"ord_1042"}}'`}</CodeBlock>
       </section>
     </>
   );

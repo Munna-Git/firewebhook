@@ -38,7 +38,7 @@ export function DeliveryTable({
   return (
     <Table head={head}>
       {deliveries.map((d) => (
-        <tr key={d.id} className="hover:bg-paper">
+        <tr key={d.id} className="hover:bg-subtle/70">
           <td>
             <Link href={`/p/${projectId}/deliveries/${d.id}`} className="rounded-[2px] hover:underline" aria-label={`Delivery ${d.id}`}>
               <StatusMark status={d.status} attemptCount={d.attempt_count} />
@@ -46,14 +46,14 @@ export function DeliveryTable({
           </td>
           {show.endpoint && (
             <td className="max-w-72 truncate">
-              <Link href={`/p/${projectId}/endpoints/${d.endpoint_id}`} className="hover:text-dispatch" title={urls[d.endpoint_id] ?? d.endpoint_id}>
+              <Link href={`/p/${projectId}/endpoints/${d.endpoint_id}`} className="hover:text-brand-deep" title={urls[d.endpoint_id] ?? d.endpoint_id}>
                 <Mono>{urls[d.endpoint_id] ?? shortId(d.endpoint_id)}</Mono>
               </Link>
             </td>
           )}
           {show.event && (
             <td>
-              <Link href={`/p/${projectId}/events/${d.event_id}`} className="hover:text-dispatch">
+              <Link href={`/p/${projectId}/events/${d.event_id}`} className="hover:text-brand-deep">
                 <Mono>{shortId(d.event_id)}</Mono>
               </Link>
             </td>

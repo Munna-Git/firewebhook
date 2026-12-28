@@ -202,17 +202,48 @@ fw start api worker
 To restore onto a new server, run steps 3–6 with the **same** `.env.prod` you saved, then
 restore the dump.
 
-### Metrics
+### Monitoring (Prometheus and Grafana)
 
-Each process serves Prometheus metrics on its internal port (`api:9101`, `worker:9102`), which
-are deliberately not published. Quick look from the server:
+The production stack runs Prometheus (scrapes `api:9101` and `worker:9102` every 5 seconds,
+keeps 15 days or 1 GB) and Grafana (the FireWebhook dashboard, provisioned from
+`deploy/grafana`). Both are published on the server's **127.0.0.1 only**, so they are not
+reachable from the internet, and no firewall port needs opening. Together they use about
+300–500 MB of memory; each has a memory cap.
+
+To view them, open an SSH tunnel from your computer. On Lightsail, download the default key
+first (Account → SSH keys → Download), then:
+
+```bash
+ssh -i LightsailDefaultKey-ap-south-1.pem -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 ubuntu@13.233.1.2
+```
+
+Leave it running, then open `http://localhost:3000` (Grafana: Dashboards → FireWebhook →
+FireWebhook) and `http://localhost:9090` (Prometheus: Status → Target health should show both
+targets `UP`). Viewing needs no login; editing uses the user `admin` and `GRAFANA_ADMIN_PASSWORD`
+from `.env.prod` (default `admin`). Stop the tunnel with Ctrl+C.
+
+Quick look without a tunnel, on the server:
 
 ```bash
 fw exec web wget -qO- http://api:9101/metrics | grep firewebhook_ | head
 ```
 
-To run Prometheus and Grafana as well, add them from `docker-compose.yml` (the observability
-profile) and put Grafana behind Caddy with authentication.
+### Load test the live site
+
+The load test can run against the deployment, with deliveries going to the public demo
+receiver. Run it from your computer:
+
+```bash
+go run ./cmd/loadtest -api https://13-233-1-2.sslip.io -receiver-url https://13-233-1-2.sslip.io/receiver/ok -no-wait -events 3000 -concurrency 20
+```
+
+- It creates a throwaway account (`loadtest-…@example.com`) and project in production.
+- The API limits each project to `RATE_LIMIT_RPS` (50) requests a second, so 3,000 events take
+  about a minute and the report shows rate-limited retries: that is the limiter working.
+- `-no-wait` means the tool does not measure deliveries itself; watch them on the Grafana
+  dashboard (delivery rate, success rate, latency, backlog).
+- These numbers describe this deployment behind its rate limit, over the internet. Throughput
+  benchmarks belong to a local run with `RATE_LIMIT_RPS=0` (`docs/benchmarks.md`).
 
 ## Troubleshooting
 
@@ -228,7 +259,8 @@ profile) and put Grafana behind Caddy with authentication.
 
 ## Security checklist
 
-- Only ports 22, 80 and 443 are open; databases and metrics are on the private Docker network.
+- Only ports 22, 80 and 443 are open; databases and metrics are on the private Docker network,
+  and Prometheus and Grafana listen on 127.0.0.1 only (reach them through an SSH tunnel).
 - SSH uses keys only (the default on Lightsail and EC2). The deploy key is dedicated to
   GitHub Actions and can be revoked by removing its line from `authorized_keys`.
 - `.env.prod` is readable only by its owner and never committed.
