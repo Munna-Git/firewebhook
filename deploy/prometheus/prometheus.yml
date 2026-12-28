@@ -1,5 +1,6 @@
-# Prometheus configuration for the docker compose "observability" profile.
-# It scrapes the API and worker containers on their internal metrics ports.
+# Prometheus configuration, used both locally (docker-compose.yml, profile
+# "observability") and in production (deploy/compose.prod.yml). It scrapes the
+# API and worker containers on their internal metrics ports.
 #
 # Running the API and worker on your machine instead (make run-api / run-worker)?
 # On Docker Desktop, change the targets to host.docker.internal:9101 and :9102.

@@ -102,6 +102,7 @@ loadtest: ## Load test a running API + worker (e.g. make loadtest ARGS="-events 
 	go run ./cmd/loadtest $(ARGS)
 
 check-monitoring: ## Validate the Prometheus config and run the alert rule tests (uses Docker)
+	docker run --rm -v "$(CURDIR)/deploy/prometheus":/etc/prometheus --entrypoint promtool prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
 	docker run --rm -v "$(CURDIR)/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 check rules alerts.yml
 	docker run --rm -v "$(CURDIR)/deploy/prometheus":/p -w /p --entrypoint promtool prom/prometheus:v3.17.0 test rules alerts_test.yml
 

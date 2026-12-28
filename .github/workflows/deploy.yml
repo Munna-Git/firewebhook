@@ -122,7 +122,9 @@ jobs:
           CONFIG
 
       - name: Copy deployment files
-        run: scp deploy/compose.prod.yml deploy/Caddyfile deploy/deploy.sh deploy/backup.sh "server:$DEPLOY_PATH/"
+        run: |
+          scp deploy/compose.prod.yml deploy/Caddyfile deploy/deploy.sh deploy/backup.sh "server:$DEPLOY_PATH/"
+          scp -r deploy/prometheus deploy/grafana "server:$DEPLOY_PATH/"
 
       - name: Deploy ${{ env.TAG }}
         env:
