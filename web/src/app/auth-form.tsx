@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { describeError } from "@/lib/api/client";
-import { Activity, RotateCw, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, RotateCw, ServerCrash, ShieldCheck } from "lucide-react";
 import { Button, Field, Logo, Notice } from "@/components/ui";
 
 /** Sign-in and sign-up share one form; only the endpoint and wording differ. */
@@ -77,6 +77,15 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
               {signup ? "Sign in" : "Create an account"}
             </Link>
           </p>
+
+          {/* Phones and small screens do not get the side panel: a short version of it. */}
+          <div className="mt-10 rounded-xl border border-rule bg-sheet p-4 text-[13px] leading-relaxed text-ink-soft lg:hidden">
+            <p className="font-medium text-ink">Tested to fail</p>
+            <p className="mt-1">
+              A worker killed mid-burst lost 0 of 2,000 events. An endpoint failing every first two attempts: 600 retries, 0 lost.
+            </p>
+            <ProjectLinks className="mt-3 text-brand-deep" />
+          </div>
         </div>
       </main>
 
@@ -84,13 +93,17 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         <div aria-hidden className="pointer-events-none absolute -top-40 -right-40 size-[32rem] rounded-full bg-brand/25 blur-3xl" />
         <div aria-hidden className="pointer-events-none absolute -bottom-48 -left-24 size-[28rem] rounded-full bg-brand-glow/10 blur-3xl" />
 
-        <div className="relative max-w-md">
-          <p className="text-[12px] font-medium tracking-[0.12em] text-brand-glow uppercase">Webhook delivery</p>
+        <div className="relative max-w-lg">
+          <p className="text-[12px] font-medium tracking-[0.12em] text-brand-glow uppercase">Reliable webhook delivery</p>
           <p className="mt-4 text-[2rem] leading-tight font-semibold tracking-[-0.02em] text-white">
-            Send webhooks you never have to babysit.
+            Webhook delivery, tested to fail.
           </p>
-          <ul className="mt-10 flex flex-col gap-6">
-            {FEATURES.map(({ icon: Icon, title, text }) => (
+          <p className="mt-3 text-[15px] leading-relaxed text-nav-muted">
+            Signed with Standard Webhooks, retried with backoff for up to a day, with every attempt on the record. These are the
+            tests behind that promise.
+          </p>
+          <ul className="mt-9 flex flex-col gap-6">
+            {PROOF.map(({ icon: Icon, title, text, href }) => (
               <li key={title} className="flex gap-4">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-nav-line bg-nav-raised text-brand-glow">
                   <Icon aria-hidden className="size-4" />
@@ -98,43 +111,157 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
                 <span>
                   <span className="block font-medium text-white">{title}</span>
                   <span className="mt-0.5 block text-sm leading-relaxed text-nav-muted">{text}</span>
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-1 inline-flex items-center gap-0.5 text-[13px] font-medium text-brand-glow underline-offset-4 hover:underline"
+                  >
+                    See the test
+                    <ArrowUpRight aria-hidden className="size-3.5" />
+                  </a>
                 </span>
               </li>
             ))}
           </ul>
         </div>
 
-        <TracePreview />
+        <div className="relative mt-12 flex flex-col gap-5">
+          <TracePreview />
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-[13px] text-nav-muted">
+            <span>Go · PostgreSQL · Next.js</span>
+            <ProjectLinks className="text-nav-text" />
+          </div>
+        </div>
       </aside>
     </div>
   );
 }
 
-const FEATURES = [
-  { icon: ShieldCheck, title: "Signed payloads", text: "Every request carries a Standard Webhooks signature your endpoint can verify." },
-  { icon: RotateCw, title: "Automatic retries", text: "Failed deliveries back off and retry for up to a day, so a short outage loses nothing." },
-  { icon: Activity, title: "Full attempt trace", text: "See each try, the response your endpoint sent, and replay with one click." },
+const REPO = "https://github.com/Munna-Git/firewebhook";
+const BENCHMARKS = `${REPO}/blob/main/docs/benchmarks.md`;
+
+const PROOF = [
+  {
+    icon: ServerCrash,
+    title: "Survives a crashed worker",
+    text: "Killed with kill -9 mid-burst: 2,000 of 2,000 events still delivered.",
+    href: `${BENCHMARKS}#3-crash-test-kill--9-a-worker-during-the-burst`,
+  },
+  {
+    icon: RotateCw,
+    title: "Retries until it lands",
+    text: "300 events to an endpoint that failed twice each: 600 retries, 0 lost.",
+    href: `${BENCHMARKS}#4b-retries-300-events-to-a-receiver-that-fails-twice`,
+  },
+  {
+    icon: ShieldCheck,
+    title: "Safe to retry, safe to point anywhere",
+    text: "848 throttled requests retried, 0 duplicate events. Private addresses are blocked when connecting, not just at registration.",
+    href: `${BENCHMARKS}#4a-steady-load-at-the-rate-limit-3000-events-20-senders`,
+  },
 ];
 
-/** A static illustration of a delivery that recovered on its second try. */
-function TracePreview() {
+function ProjectLinks({ className = "" }: { className?: string }) {
+  const links = [
+    { label: "Source code", href: REPO },
+    { label: "Architecture", href: `${REPO}/blob/main/docs/architecture.md` },
+    { label: "Benchmarks", href: BENCHMARKS },
+  ];
   return (
-    <div aria-hidden className="relative rounded-xl border border-nav-line bg-nav-raised/70 p-4 font-mono text-[12px] backdrop-blur">
+    <span className={`flex flex-wrap gap-x-4 gap-y-1 font-medium ${className}`}>
+      {links.map((l) => (
+        <a key={l.label} href={l.href} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">
+          {l.label}
+        </a>
+      ))}
+    </span>
+  );
+}
+
+// ---- the animated delivery ----
+
+type Frame = { first: "sending" | "failed"; wait?: number; second?: "sending" | "ok" };
+
+/** One delivery recovering on its second try, as the worker would run it (5 s backoff). */
+const FRAMES: { frame: Frame; ms: number }[] = [
+  { frame: { first: "sending" }, ms: 900 },
+  ...[5, 4, 3, 2, 1].map((wait) => ({ frame: { first: "failed", wait } as Frame, ms: 1000 })),
+  { frame: { first: "failed", second: "sending" }, ms: 900 },
+  { frame: { first: "failed", second: "ok" }, ms: 3200 },
+];
+const LAST = FRAMES.length - 1;
+const DONE: Frame = { first: "failed", second: "ok" };
+
+/** Plays FRAMES in a loop; shows the finished delivery when the visitor prefers reduced motion. */
+function useDeliveryAnimation(): Frame {
+  const [index, setIndex] = useState(LAST);
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let i = LAST;
+    let timer: ReturnType<typeof setTimeout>;
+    const step = () => {
+      i = (i + 1) % FRAMES.length;
+      setIndex(i);
+      timer = setTimeout(step, FRAMES[i]?.ms ?? 1000);
+    };
+    timer = setTimeout(step, 1200);
+    return () => clearTimeout(timer);
+  }, []);
+  return FRAMES[index]?.frame ?? DONE;
+}
+
+/** An illustration of a delivery that fails, waits out its backoff, and succeeds. */
+function TracePreview() {
+  const f = useDeliveryAnimation();
+  const delivered = f.second === "ok";
+  return (
+    <div aria-hidden className="rounded-xl border border-nav-line bg-nav-raised/70 p-4 font-mono text-[12px] backdrop-blur">
       <div className="flex items-center justify-between text-nav-muted">
         <span>order.completed</span>
-        <span className="rounded-full bg-ok/15 px-2 py-0.5 font-sans text-[11px] font-medium text-[#4ade80]">Delivered</span>
+        <span
+          className={`rounded-full px-2 py-0.5 font-sans text-[11px] font-medium transition-colors ${
+            delivered ? "bg-ok/15 text-[#4ade80]" : "bg-brand-glow/15 text-brand-glow"
+          }`}
+        >
+          {delivered ? "Delivered" : f.first === "sending" ? "Sending" : "Retrying"}
+        </span>
       </div>
       <div className="mt-4 flex items-center gap-2">
-        <span className="size-2.5 border-2 border-[#f87171]" />
-        <span className="text-nav-text">#1</span>
-        <span className="text-[#f87171]">503</span>
+        <Attempt n={1} state={f.first === "sending" ? "sending" : "failed"} />
         <span className="h-px flex-1 border-t border-dashed border-nav-line" />
-        <span className="text-nav-muted">waited 5 s</span>
+        <span className="w-24 text-center text-nav-muted tabular-nums">
+          {f.first === "sending" ? "" : f.wait ? `retry in ${f.wait} s` : "waited 5 s"}
+        </span>
         <span className="h-px flex-1 border-t border-dashed border-nav-line" />
-        <span className="size-2.5 rounded-full bg-[#4ade80]" />
-        <span className="text-nav-text">#2</span>
-        <span className="text-[#4ade80]">200</span>
+        <Attempt n={2} state={f.second} />
       </div>
     </div>
+  );
+}
+
+function Attempt({ n, state }: { n: number; state?: "sending" | "failed" | "ok" }) {
+  if (state === "failed")
+    return (
+      <>
+        <span className="size-2.5 border-2 border-[#f87171]" />
+        <span className="text-nav-text">#{n}</span>
+        <span className="text-[#f87171]">503</span>
+      </>
+    );
+  if (state === "ok")
+    return (
+      <>
+        <span className="size-2.5 rounded-full bg-[#4ade80]" />
+        <span className="text-nav-text">#{n}</span>
+        <span className="text-[#4ade80]">200</span>
+      </>
+    );
+  return (
+    <>
+      <span className={`size-2.5 rounded-full ${state === "sending" ? "animate-pulse-soft bg-nav-text" : "border border-nav-line"}`} />
+      <span className={state === "sending" ? "text-nav-text" : "text-nav-muted/60"}>#{n}</span>
+      <span className="w-[3ch] text-nav-muted">{state === "sending" ? "…" : ""}</span>
+    </>
   );
 }
