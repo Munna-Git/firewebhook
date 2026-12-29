@@ -1,23 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { AlertCircle, Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Info, Inbox, type LucideIcon } from "lucide-react";
 
 // ---- brand ----
 
 /** The FireWebhook mark: an ember flame on a dark tile. */
 export function LogoMark({ className = "size-8" }: { className?: string }) {
+  // A unique gradient id per mark: with a fixed id, a hidden copy elsewhere on
+  // the page (display: none) would own it and this mark would render blank.
+  const gradient = `fw-ember-${useId()}`;
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden>
       <defs>
-        <linearGradient id="fw-ember" x1="0" y1="1" x2="0.6" y2="0">
+        <linearGradient id={gradient} x1="0" y1="1" x2="0.6" y2="0">
           <stop offset="0" stopColor="#c2410c" />
           <stop offset="0.55" stopColor="#e8590c" />
           <stop offset="1" stopColor="#f59f00" />
         </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="8" fill="url(#fw-ember)" />
+      <rect width="32" height="32" rx="8" fill={`url(#${gradient})`} />
       <path
         d="M16.6 6.5c.4 3-1.6 4.6-3.2 6.4-1.5 1.7-2.6 3.4-2.6 5.8 0 3.5 2.6 6.3 5.6 6.3s5.6-2.6 5.6-6.1c0-2.4-1.1-4-2.3-5.3-.2 1.6-1 2.6-2.1 3 .6-3.6-.4-7.6-1-10.1Z"
         fill="#fff"

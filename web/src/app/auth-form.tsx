@@ -41,9 +41,12 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1fr_1.05fr]">
+      <MobileStory />
       <main className="flex flex-col px-6 py-8 sm:px-12">
-        <Logo />
-        <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-12">
+        <div className="hidden lg:block">
+          <Logo />
+        </div>
+        <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center lg:py-12">
           <h1 className="text-[1.75rem] font-semibold tracking-[-0.02em] text-ink">
             {signup ? "Create your account" : "Welcome back"}
           </h1>
@@ -78,13 +81,14 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             </Link>
           </p>
 
-          {/* Phones and small screens do not get the side panel: a short version of it. */}
-          <div className="mt-10 rounded-xl border border-rule bg-sheet p-4 text-[13px] leading-relaxed text-ink-soft lg:hidden">
-            <p className="font-medium text-ink">Tested to fail</p>
-            <p className="mt-1">
-              A worker killed mid-burst lost 0 of 2,000 events. An endpoint failing every first two attempts: 600 retries, 0 lost.
-            </p>
-            <ProjectLinks className="mt-3 text-brand-deep" />
+          {/* Phones: the live retry and the project links, below the form (the side panel is desktop only). */}
+          <div className="mt-10 flex flex-col gap-4 lg:hidden">
+            <p className="text-[12px] font-medium tracking-[0.12em] text-ink-faint uppercase">A retry, as the worker runs it</p>
+            <TracePreview className="bg-nav shadow-raised" />
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-[13px] text-ink-faint">
+              <span>Go · PostgreSQL · Next.js</span>
+              <ProjectLinks className="text-brand-deep" />
+            </div>
           </div>
         </div>
       </main>
@@ -147,20 +151,64 @@ const PROOF = [
     title: "Survives a crashed worker",
     text: "Killed with kill -9 mid-burst: 2,000 of 2,000 events still delivered.",
     href: `${BENCHMARKS}#3-crash-test-kill--9-a-worker-during-the-burst`,
+    stat: "0",
+    statText: "events lost when a worker was killed mid-burst (2,000 sent)",
   },
   {
     icon: RotateCw,
     title: "Retries until it lands",
     text: "300 events to an endpoint that failed twice each: 600 retries, 0 lost.",
     href: `${BENCHMARKS}#4b-retries-300-events-to-a-receiver-that-fails-twice`,
+    stat: "600",
+    statText: "automatic retries against a failing endpoint, every event delivered",
   },
   {
     icon: ShieldCheck,
     title: "Safe to retry, safe to point anywhere",
     text: "848 throttled requests retried, 0 duplicate events. Private addresses are blocked when connecting, not just at registration.",
     href: `${BENCHMARKS}#4a-steady-load-at-the-rate-limit-3000-events-20-senders`,
+    stat: "0",
+    statText: "duplicate events across 848 retried requests, in production",
   },
 ];
+
+/** Phones and small screens: the side panel's story as a header, with the numbers up front. */
+function MobileStory() {
+  return (
+    <section className="relative overflow-hidden bg-nav px-6 pt-8 pb-9 text-nav-text sm:px-12 lg:hidden">
+      <div aria-hidden className="pointer-events-none absolute -top-32 -right-32 size-80 rounded-full bg-brand/25 blur-3xl" />
+      <div className="relative">
+        <Logo tone="light" />
+        <p className="mt-8 text-[12px] font-medium tracking-[0.12em] text-brand-glow uppercase">Reliable webhook delivery</p>
+        <p className="mt-3 text-[1.6rem] leading-tight font-semibold tracking-[-0.02em] text-white">
+          Webhook delivery, tested to fail.
+        </p>
+        <p className="mt-2 text-[14px] leading-relaxed text-nav-muted">
+          Signed, retried with backoff, every attempt on the record. Measured, not promised:
+        </p>
+        <ul className="mt-6 flex flex-col gap-2.5">
+          {PROOF.map(({ title, href, stat, statText }) => (
+            <li key={title}>
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-4 rounded-xl border border-nav-line bg-nav-raised/70 px-4 py-3 transition-colors hover:border-brand-glow/50"
+              >
+                <span className="w-14 shrink-0 text-[1.65rem] leading-none font-semibold tracking-[-0.02em] text-brand-glow tabular-nums">
+                  {stat}
+                </span>
+                <span className="min-w-0 flex-1 text-[13px] leading-snug text-nav-text">{statText}</span>
+                <ArrowUpRight aria-hidden className="size-4 shrink-0 text-nav-muted" />
+                <span className="sr-only"> (see the test)</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
 
 function ProjectLinks({ className = "" }: { className?: string }) {
   const links = [
@@ -212,11 +260,11 @@ function useDeliveryAnimation(): Frame {
 }
 
 /** An illustration of a delivery that fails, waits out its backoff, and succeeds. */
-function TracePreview() {
+function TracePreview({ className = "bg-nav-raised/70 backdrop-blur" }: { className?: string }) {
   const f = useDeliveryAnimation();
   const delivered = f.second === "ok";
   return (
-    <div aria-hidden className="rounded-xl border border-nav-line bg-nav-raised/70 p-4 font-mono text-[12px] backdrop-blur">
+    <div aria-hidden className={`rounded-xl border border-nav-line p-4 font-mono text-[12px] ${className}`}>
       <div className="flex items-center justify-between text-nav-muted">
         <span>order.completed</span>
         <span
